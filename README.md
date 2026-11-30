@@ -11,6 +11,13 @@
 
 LiteVUE brings classic concept-mapping workflows to Apple Silicon and Intel Macs using pure **Swift, SwiftUI, AppKit, and CoreGraphics** — with **zero Java runtime, zero Electron overhead, and zero telemetry**.
 
+<p align="center">
+  <a href="examples/LiteVUE_Showcase.lvue">
+    <img src="examples/LiteVUE_Showcase.png" alt="LiteVUE Feature Showcase — concept development, recursive nested containers, long-list note containers, curved multi-lane Bézier links, and cross-boundary connections" width="100%">
+  </a><br>
+  <em>Rendered directly by LiteVUE's own 2× Retina export engine — open <a href="examples/LiteVUE_Showcase.lvue"><code>examples/LiteVUE_Showcase.lvue</code></a> in LiteVUE (also built in as the starter example map; press <code>⌘P</code> for the guided Feature Tour).</em>
+</p>
+
 ---
 
 ## Highlights

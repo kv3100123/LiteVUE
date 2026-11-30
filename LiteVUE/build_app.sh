@@ -141,6 +141,9 @@ elif [ -f "$ROOT/VUE2/src/MacOS/VUE.icns" ]; then
     cp "$ROOT/VUE2/src/MacOS/VUE.icns" "$RES_DIR/AppIcon.icns"
 fi
 cp "$ROOT/USER_GUIDE.md" "$RES_DIR/USER_GUIDE.md"
+if [ -f "$ROOT/examples/LiteVUE_Showcase.lvue" ]; then
+    cp "$ROOT/examples/LiteVUE_Showcase.lvue" "$RES_DIR/LiteVUE_Showcase.lvue"
+fi
 
 echo "=== [4/5] Code signing (identity: $SIGN_IDENTITY) ==="
 xattr -cr "$APP_DIR"   # Finder/provenance metadata breaks signatures and adds __MACOSX noise to zips

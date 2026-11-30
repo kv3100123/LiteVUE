@@ -456,6 +456,16 @@ public struct MainWindowView: View {
         }
         guard force || viewModel.document.nodes.isEmpty else { return }
 
+        // Load the bundled LiteVUE Feature Showcase example map when present
+        if let showcaseURL = Bundle.main.url(forResource: "LiteVUE_Showcase", withExtension: "lvue"),
+           let data = try? Data(contentsOf: showcaseURL),
+           let showcaseDoc = try? DocumentModel.fromJSONData(data) {
+            // The showcase is a starting point, not an edit: nothing to undo and nothing to save
+            viewModel.loadDocument(showcaseDoc)
+            frameAfterLayout()
+            return
+        }
+
         let containerID = viewModel.addNode(
             at: CGPoint(x: 350, y: 320),
             label: "Conceptual Framework",
