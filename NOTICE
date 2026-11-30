@@ -1,0 +1,16 @@
+LiteVUE
+Copyright 2026 Peiliang Sun
+
+This product is an independent open-source macOS concept-mapping application
+written in Swift, SwiftUI, AppKit, and CoreGraphics. It is not affiliated with
+or endorsed by Tufts University.
+
+Third-Party Attributions & Compatibility Notices:
+- LiteVUE reads the legacy `.vue` XML concept-map file format originally created
+  by the Visual Understanding Environment (VUE) project at Tufts University
+  (https://github.com/VUE/VUE), licensed under the Educational Community License
+  Version 2.0 (ECL-2.0).
+- Sample test fixture maps (`LiteVUE/Tests/Fixtures/startup.vue` and
+  `LiteVUE/Tests/Fixtures/nvdemo.vue`) are © Tufts University and included under
+  the Educational Community License Version 2.0 (ECL-2.0) solely for file-format
+  compatibility verification.

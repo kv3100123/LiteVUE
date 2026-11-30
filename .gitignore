@@ -1,0 +1,12 @@
+# macOS & Finder
+.DS_Store
+
+# Build outputs & caches
+.build/
+.cache/
+.trash/
+dist/
+LiteVUE/build/
+LiteVUE/run_verification
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
