@@ -1168,15 +1168,13 @@ private struct NodeShadowModifier: ViewModifier {
             content
                 .shadow(color: Color.black.opacity(0.06), radius: 2 * z, x: 0 * z, y: 1 * z)
         } else if isContainer {
-            // Concept Container: Refined architectural grouping depth with subtle color glow + ambient grounding shadow
+            // Single GPU shadow pass per container (avoids doubling CoreAnimation offscreen blur passes)
             content
-                .shadow(color: Color(hex: fillColorHex).opacity(0.22), radius: 6 * z, x: 0 * z, y: 0 * z)
-                .shadow(color: Color.black.opacity(0.08), radius: 6 * z, x: 0 * z, y: 2 * z)
+                .shadow(color: Color.black.opacity(0.09), radius: 5 * z, x: 0, y: 2 * z)
         } else {
-            // Concept Node: Subtle ambient color glow + soft grounding elevation shadow
+            // Single GPU shadow pass per concept node for smooth 120fps panning and low battery draw
             content
-                .shadow(color: Color(hex: fillColorHex).opacity(0.28), radius: 4 * z, x: 0 * z, y: 0 * z)
-                .shadow(color: Color.black.opacity(0.10), radius: 4 * z, x: 0 * z, y: 2 * z)
+                .shadow(color: Color.black.opacity(0.11), radius: 4 * z, x: 0, y: 2 * z)
         }
     }
 }

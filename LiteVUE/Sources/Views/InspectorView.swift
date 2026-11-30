@@ -268,9 +268,9 @@ public struct InspectorView: View {
             .padding(.top, 4)
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Container Header", detail: "Toggle container header bar, title, and collapse controls on this concept.")
+                    viewModel.setHoverHint(title: "Container Header", detail: "Toggle container header bar, title, and collapse controls on this concept.", owner: "inspector.containerHeader")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "inspector.containerHeader")
                 }
             }
 
@@ -291,9 +291,9 @@ public struct InspectorView: View {
                     .controlSize(.regular)
                     .onHover { h in
                         if h {
-                            viewModel.setHoverHint(title: "Auto-Fit Container", shortcut: "⇧F", detail: "Tight-fit container bounding box to enclose all child nodes without clipping.")
+                            viewModel.setHoverHint(title: "Auto-Fit Container", shortcut: "⇧F", detail: "Tight-fit container bounding box to enclose all child nodes without clipping.", owner: "inspector.autoFitContainer")
                         } else {
-                            viewModel.clearHoverHint()
+                            viewModel.clearHoverHint(owner: "inspector.autoFitContainer")
                         }
                     }
 
@@ -312,9 +312,9 @@ public struct InspectorView: View {
                     .controlSize(.regular)
                     .onHover { h in
                         if h {
-                            viewModel.setHoverHint(title: "Auto-Layout Children", shortcut: "⇧A", detail: "Automatically organize nested children in a clean multi-column grid.")
+                            viewModel.setHoverHint(title: "Auto-Layout Children", shortcut: "⇧A", detail: "Automatically organize nested children in a clean multi-column grid.", owner: "inspector.autoLayoutChildren")
                         } else {
-                            viewModel.clearHoverHint()
+                            viewModel.clearHoverHint(owner: "inspector.autoLayoutChildren")
                         }
                     }
                 }
@@ -336,9 +336,9 @@ public struct InspectorView: View {
                     .controlSize(.regular)
                     .onHover { h in
                         if h {
-                            viewModel.setHoverHint(title: "Auto-Fit to Text", shortcut: "⇧F", detail: "Resize node dimensions to fit multiline label text.")
+                            viewModel.setHoverHint(title: "Auto-Fit to Text", shortcut: "⇧F", detail: "Resize node dimensions to fit multiline label text.", owner: "inspector.autoFitText")
                         } else {
-                            viewModel.clearHoverHint()
+                            viewModel.clearHoverHint(owner: "inspector.autoFitText")
                         }
                     }
 
@@ -358,9 +358,9 @@ public struct InspectorView: View {
                         .controlSize(.regular)
                         .onHover { h in
                             if h {
-                                viewModel.setHoverHint(title: "Auto-Layout Container", shortcut: "⇧A", detail: "Organize parent container's children in a neat multi-column grid.")
+                                viewModel.setHoverHint(title: "Auto-Layout Container", shortcut: "⇧A", detail: "Organize parent container's children in a neat multi-column grid.", owner: "inspector.autoLayoutParent")
                             } else {
-                                viewModel.clearHoverHint()
+                                viewModel.clearHoverHint(owner: "inspector.autoLayoutParent")
                             }
                         }
                     }
@@ -552,9 +552,9 @@ public struct InspectorView: View {
             .controlSize(.regular)
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Auto-Fit Selected", shortcut: "⇧F", detail: "Automatically resize all selected concepts and containers to fit their contents.")
+                    viewModel.setHoverHint(title: "Auto-Fit Selected", shortcut: "⇧F", detail: "Automatically resize all selected concepts and containers to fit their contents.", owner: "inspector.multiAutoFit")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "inspector.multiAutoFit")
                 }
             }
 
@@ -573,9 +573,9 @@ public struct InspectorView: View {
             .controlSize(.regular)
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Auto-Layout Selected", shortcut: "⇧A", detail: "Organize children within selected containers neatly without moving uncontained concepts.")
+                    viewModel.setHoverHint(title: "Auto-Layout Selected", shortcut: "⇧A", detail: "Organize children within selected containers neatly without moving uncontained concepts.", owner: "inspector.multiAutoLayout")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "inspector.multiAutoLayout")
                 }
             }
 
@@ -594,9 +594,9 @@ public struct InspectorView: View {
             .controlSize(.regular)
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Group Selected", shortcut: "⌘G", detail: "Enclose all selected concepts into a new container group.")
+                    viewModel.setHoverHint(title: "Group Selected", shortcut: "⌘G", detail: "Enclose all selected concepts into a new container group.", owner: "inspector.multiGroup")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "inspector.multiGroup")
                 }
             }
         }
@@ -1097,6 +1097,12 @@ final class MarkdownInspectorTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
+        // Let active IME composition (e.g. Chinese Pinyin / Japanese / Korean) handle Enter & Escape first
+        if self.hasMarkedText() {
+            super.keyDown(with: event)
+            return
+        }
+
         // Escape key: confirm and exit editing immediately
         if event.keyCode == 53 {
             self.window?.makeFirstResponder(nil)

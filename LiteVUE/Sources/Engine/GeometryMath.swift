@@ -575,9 +575,43 @@ public struct LinkGeometry: Sendable {
     public var end: CGPoint { bezier.p3 }
     public var midPoint: CGPoint { bezier.point(at: 0.5) }
 
+    /// True when `inner` sits inside the body (below the header band) of an expanded container.
+    private static func enclosesInsideBody(_ container: NodeModel, _ inner: NodeModel) -> Bool {
+        guard container.isContainer && !container.isCollapsed else { return false }
+        let outer = container.effectiveRect
+        guard outer.contains(inner.center) else { return false }
+        let headerBottomY = outer.minY + ContainmentEngine.headerBandHeight(for: container)
+        return inner.center.y > headerBottomY
+    }
+
+    /// Anchor along the bottom edge of an expanded container's header band. Used when the other
+    /// endpoint of a link is nested inside that container, so the link connects cleanly to the
+    /// container's header instead of shooting past the child to the far outer perimeter.
+    private static func containerHeaderAnchor(for container: NodeModel, alignedTo x: CGFloat) -> CGPoint {
+        let rect = container.effectiveRect
+        let inset = min(18.0, rect.width * 0.25)
+        let clampedX = min(max(x, rect.minX + inset), rect.maxX - inset)
+        let headerBottomY = rect.minY + ContainmentEngine.headerBandHeight(for: container)
+        return CGPoint(x: clampedX, y: headerBottomY)
+    }
+
     public init(link: LinkModel, source: NodeModel, target: NodeModel) {
-        let chordStart = GeometryMath.linkAnchor(for: source, toward: target.center)
-        let chordEnd = GeometryMath.linkAnchor(for: target, toward: source.center)
+        let targetEnclosesSource = Self.enclosesInsideBody(target, source)
+        let sourceEnclosesTarget = !targetEnclosesSource && Self.enclosesInsideBody(source, target)
+
+        let chordStart: CGPoint
+        let chordEnd: CGPoint
+        if targetEnclosesSource {
+            chordEnd = Self.containerHeaderAnchor(for: target, alignedTo: source.center.x)
+            chordStart = GeometryMath.linkAnchor(for: source, toward: chordEnd)
+        } else if sourceEnclosesTarget {
+            chordStart = Self.containerHeaderAnchor(for: source, alignedTo: target.center.x)
+            chordEnd = GeometryMath.linkAnchor(for: target, toward: chordStart)
+        } else {
+            chordStart = GeometryMath.linkAnchor(for: source, toward: target.center)
+            chordEnd = GeometryMath.linkAnchor(for: target, toward: source.center)
+        }
+
         let defaults = CubicBezier.defaultCurvature(from: chordStart, to: chordEnd, curvatureOffset: link.curvatureOffset)
         let p1 = link.controlPoint1 ?? defaults.p1
         let p2 = link.controlPoint2 ?? defaults.p2
@@ -585,8 +619,19 @@ public struct LinkGeometry: Sendable {
         // Curved links leave each node toward their own control point, so links in a bundle fan
         // out along the perimeter instead of stacking their ends and arrowheads on one point.
         let isCurved = abs(link.curvatureOffset) > 0.5 || link.controlPoint1 != nil || link.controlPoint2 != nil
-        let p0 = isCurved ? GeometryMath.linkAnchor(for: source, toward: p1) : chordStart
-        let p3 = isCurved ? GeometryMath.linkAnchor(for: target, toward: p2) : chordEnd
+        let p0: CGPoint
+        let p3: CGPoint
+        if isCurved {
+            p0 = sourceEnclosesTarget
+                ? Self.containerHeaderAnchor(for: source, alignedTo: p1.x)
+                : GeometryMath.linkAnchor(for: source, toward: p1)
+            p3 = targetEnclosesSource
+                ? Self.containerHeaderAnchor(for: target, alignedTo: p2.x)
+                : GeometryMath.linkAnchor(for: target, toward: p2)
+        } else {
+            p0 = chordStart
+            p3 = chordEnd
+        }
 
         bezier = CubicBezier(p0: p0, p1: p1, p2: p2, p3: p3)
         labelParameter = GeometryMath.goldenLabelParameter(curvatureOffset: link.curvatureOffset, basePosition: link.labelPosition)

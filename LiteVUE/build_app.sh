@@ -22,8 +22,8 @@ RES_DIR="$APP_DIR/Contents/Resources"
 DIST_DIR="$ROOT/dist"
 
 # ---- Release metadata: the About box and Finder read these from Info.plist ----
-VERSION="${LITEVUE_VERSION:-1.0.0-beta.1}"
-BUILD_NUMBER="${LITEVUE_BUILD:-2}"
+VERSION="${LITEVUE_VERSION:-1.0.0-beta.2}"
+BUILD_NUMBER="${LITEVUE_BUILD:-3}"
 BUNDLE_ID="${LITEVUE_BUNDLE_ID:-io.github.kv3100123.litevue}"
 MIN_MACOS="14.0"   # keep in step with the -target below; Sources use macOS 14 SwiftUI APIs
 HOLDER="${LITEVUE_COPYRIGHT_HOLDER:-$(git -C "$ROOT" config user.name 2>/dev/null || echo "Peiliang Sun")}"

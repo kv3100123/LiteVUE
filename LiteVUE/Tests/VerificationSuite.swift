@@ -3577,6 +3577,76 @@ struct VerificationSuite {
             }
         }
 
+        print("\n--- Testing 57: Hover Hint Stability & Link '+ Label' Hover Persistence ---")
+        do {
+            let vm = CanvasViewModel()
+            vm.notePointerLocation(CGPoint(x: 420, y: 64))
+            vm.setHoverHint(title: "Curved Link Tool", shortcut: "L", detail: "Connect nodes", delay: 0, owner: "toolbar.tool.Link")
+            assertTest(vm.activeHoverHint?.title == "Curved Link Tool", "Hint appears immediately when delay is 0")
+            assertTest(vm.mouseCursorPosition == CGPoint(x: 420, y: 64), "Hint starts at the latest pointer location instead of stale (0,0)")
+
+            // Adjacent control race: Text enters before Link exits — Link's late exit must not clear Text's hint
+            vm.notePointerLocation(CGPoint(x: 460, y: 64))
+            vm.setHoverHint(title: "Text Tool", shortcut: "T", detail: "Place text note", delay: 0.5, owner: "toolbar.tool.Text")
+            assertTest(vm.activeHoverHint?.title == "Text Tool", "Moving to an adjacent control while a hint is visible swaps immediately")
+            assertTest(vm.mouseCursorPosition == CGPoint(x: 460, y: 64), "Swapped hint moves to the new pointer location")
+            vm.clearHoverHint(owner: "toolbar.tool.Link")
+            assertTest(vm.activeHoverHint?.title == "Text Tool", "Late hover-out from previous control does not wipe the new control's hint")
+            vm.clearHoverHint(owner: "toolbar.tool.Text")
+            assertTest(vm.activeHoverHint == nil, "Hover-out from the owning control clears the hint")
+
+            // Unlabelled link '+ Label' pill stays hovered when pointer moves onto the pill rect
+            let a = vm.addNode(at: CGPoint(x: 100, y: 200), label: "A")
+            let b = vm.addNode(at: CGPoint(x: 400, y: 200), label: "B")
+            let link = LinkModel(label: "", sourceNodeID: a, targetNodeID: b, curvatureOffset: 60)
+            vm.document.links[link.id] = link
+            vm.document.linkOrder.append(link.id)
+            vm.recomputeRenderLayers()
+            vm.clearSelection()
+            let geom = vm.displayedGeometry(of: link)!
+            // Hover the curve first so hoveredLinkID == link.id
+            vm.updateLinkHover(at: geom.bezier.point(at: 0.5))
+            assertTest(vm.hoveredLinkID == link.id, "Hovering an unlabelled link curve highlights it")
+            // Moving onto the '+ Label' pill (offset from the curve) must keep hoveredLinkID alive (no flicker)
+            vm.updateLinkHover(at: geom.labelPoint)
+            assertTest(vm.hoveredLinkID == link.id, "Moving onto the '+ Label' pill keeps link hover active without flickering")
+        }
+
+        print("\n--- Testing 58: Nested Ancestor-Descendant Link Anchoring ---")
+        do {
+            let vm = CanvasViewModel()
+            vm.document = DocumentModel(title: "Nested Links")
+            let outerID = vm.addNode(at: CGPoint(x: 400, y: 260), label: "Conceptual Framework", width: 520, height: 260, isContainer: true)
+            let midID = vm.addNode(at: CGPoint(x: 340, y: 270), label: "Concept Beta", width: 220, height: 130, isContainer: true)
+            let leafID = vm.addNode(at: CGPoint(x: 310, y: 295), label: "Concept", width: 100, height: 38)
+            ContainmentEngine.dockNode(childID: midID, into: outerID, in: &vm.document)
+            ContainmentEngine.dockNode(childID: leafID, into: midID, in: &vm.document)
+
+            let outer = vm.document.nodes[outerID]!
+            let leaf = vm.document.nodes[leafID]!
+            let outerHeaderBottom = outer.effectiveRect.minY + ContainmentEngine.headerBandHeight(for: outer)
+
+            // 1. Nested descendant -> Enclosing ancestor: attaches to top of leaf and bottom of ancestor's header (never bottom outer wall)
+            let upLink = LinkModel(label: "", sourceNodeID: leafID, targetNodeID: outerID)
+            let upGeom = LinkGeometry(link: upLink, source: leaf, target: outer)
+            assertTest(abs(upGeom.end.y - outerHeaderBottom) < 0.5, "Child->Container link anchors on container header bottom (\(upGeom.end.y) vs \(outerHeaderBottom))")
+            assertTest(abs(upGeom.start.y - leaf.effectiveRect.minY) < 0.5, "Child->Container link leaves child from its top edge")
+            assertTest(upGeom.end.y < upGeom.start.y, "Child->Container link travels upward to header, never downward through child to outer bottom wall")
+
+            // 2. Reversed direction: Enclosing ancestor -> Nested descendant
+            let downLink = LinkModel(label: "", sourceNodeID: outerID, targetNodeID: leafID)
+            let downGeom = LinkGeometry(link: downLink, source: outer, target: leaf)
+            assertTest(abs(downGeom.start.y - outerHeaderBottom) < 0.5, "Container->Child link starts on container header bottom")
+            assertTest(abs(downGeom.end.y - leaf.effectiveRect.minY) < 0.5, "Container->Child link arrives at child top edge")
+
+            // 3. Curved multi-link bundle between child and enclosing ancestor stays anchored on header bottom
+            let curvedUp = LinkModel(label: "", sourceNodeID: leafID, targetNodeID: outerID, curvatureOffset: 35)
+            let curvedGeom = LinkGeometry(link: curvedUp, source: leaf, target: outer)
+            assertTest(abs(curvedGeom.end.y - outerHeaderBottom) < 0.5, "Curved Child->Container link stays anchored on container header bottom")
+            assertTest(curvedGeom.end.x >= outer.effectiveRect.minX + 17.5 && curvedGeom.end.x <= outer.effectiveRect.maxX - 17.5,
+                       "Curved Child->Container header anchor stays within container header bounds")
+        }
+
         print("\n==================================================")
         print("Verification Results: \(passed) Passed, \(failed) Failed")
         print("==================================================")

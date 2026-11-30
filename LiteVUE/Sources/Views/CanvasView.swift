@@ -865,7 +865,8 @@ struct CanvasGridPattern: View {
             while x < size.width + spacing {
                 var y = startY > 0 ? startY - spacing : startY
                 while y < size.height + spacing {
-                    gridPath.addEllipse(in: CGRect(x: x, y: y, width: 2, height: 2))
+                    // 2x2 pt rects avoid Bézier ellipse tessellation across ~1,400 dots at 120Hz pan
+                    gridPath.addRect(CGRect(x: x, y: y, width: 2, height: 2))
                     y += spacing
                 }
                 x += spacing

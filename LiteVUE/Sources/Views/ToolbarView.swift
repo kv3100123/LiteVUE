@@ -87,9 +87,9 @@ public struct ToolbarView: View {
         .accessibilityLabel("Add Concept")
         .onHover { h in
             if h {
-                viewModel.setHoverHint(title: "Add Concept", shortcut: "⌘N", detail: "Spawn a new concept node at canvas center. Double-click canvas to create anywhere.")
+                viewModel.setHoverHint(title: "Add Concept", shortcut: "⌘N", detail: "Spawn a new concept node at canvas center. Double-click canvas to create anywhere.", owner: "toolbar.addConcept")
             } else {
-                viewModel.clearHoverHint()
+                viewModel.clearHoverHint(owner: "toolbar.addConcept")
             }
         }
     }
@@ -116,11 +116,12 @@ public struct ToolbarView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(hoverHintForTool(tool).title)
                 .onHover { h in
+                    let owner = "toolbar.tool.\(tool.rawValue)"
                     if h {
                         let hint = hoverHintForTool(tool)
-                        viewModel.setHoverHint(title: hint.title, shortcut: hint.shortcut, detail: hint.detail)
+                        viewModel.setHoverHint(title: hint.title, shortcut: hint.shortcut, detail: hint.detail, owner: owner)
                     } else {
-                        viewModel.clearHoverHint()
+                        viewModel.clearHoverHint(owner: owner)
                     }
                 }
             }
@@ -142,9 +143,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Group into Container")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Group into Container", shortcut: "⌘G", detail: "Bundle selected concepts into a container envelope.")
+                    viewModel.setHoverHint(title: "Group into Container", shortcut: "⌘G", detail: "Bundle selected concepts into a container envelope.", owner: "toolbar.group")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.group")
                 }
             }
 
@@ -160,9 +161,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Ungroup Container")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Ungroup Container", shortcut: "⇧⌘G", detail: "Dissolve container envelope and unpack nested children to root canvas.")
+                    viewModel.setHoverHint(title: "Ungroup Container", shortcut: "⇧⌘G", detail: "Dissolve container envelope and unpack nested children to root canvas.", owner: "toolbar.ungroup")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.ungroup")
                 }
             }
 
@@ -178,9 +179,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Duplicate")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Duplicate", shortcut: "⌘D", detail: "Clone selected concepts, containers, and internal links.")
+                    viewModel.setHoverHint(title: "Duplicate", shortcut: "⌘D", detail: "Clone selected concepts, containers, and internal links.", owner: "toolbar.duplicate")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.duplicate")
                 }
             }
 
@@ -196,9 +197,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Delete Selection")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Delete Selection", shortcut: "⌫", detail: "Remove selected nodes, containers, or links. Children are preserved when container is deleted.")
+                    viewModel.setHoverHint(title: "Delete Selection", shortcut: "⌫", detail: "Remove selected nodes, containers, or links. Children are preserved when container is deleted.", owner: "toolbar.delete")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.delete")
                 }
             }
         }
@@ -216,9 +217,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Undo")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Undo", shortcut: "⌘Z", detail: "Revert the last canvas interaction or property modification.")
+                    viewModel.setHoverHint(title: "Undo", shortcut: "⌘Z", detail: "Revert the last canvas interaction or property modification.", owner: "toolbar.undo")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.undo")
                 }
             }
 
@@ -231,9 +232,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Redo")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Redo", shortcut: "⇧⌘Z", detail: "Reapply previously undone canvas interaction.")
+                    viewModel.setHoverHint(title: "Redo", shortcut: "⇧⌘Z", detail: "Reapply previously undone canvas interaction.", owner: "toolbar.redo")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.redo")
                 }
             }
         }
@@ -259,12 +260,12 @@ public struct ToolbarView: View {
             .onHover { h in
                 if h {
                     if viewModel.canZoomOut {
-                        viewModel.setHoverHint(title: "Zoom Out", shortcut: "⌘-", detail: "Zoom out canvas viewport.")
+                        viewModel.setHoverHint(title: "Zoom Out", shortcut: "⌘-", detail: "Zoom out canvas viewport.", owner: "toolbar.zoomOut")
                     } else {
-                        viewModel.setHoverHint(title: "Zoom Out (Disabled)", detail: "Zoom out is disabled because the concept map occupies less than 25% of the canvas at 100% zoom.")
+                        viewModel.setHoverHint(title: "Zoom Out (Disabled)", detail: "Zoom out is disabled because the concept map occupies less than 25% of the canvas at 100% zoom.", owner: "toolbar.zoomOut")
                     }
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.zoomOut")
                 }
             }
 
@@ -282,9 +283,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Reset Zoom")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Reset Zoom", shortcut: "⌘0", detail: "Reset canvas magnification to 100% and re-center origin.")
+                    viewModel.setHoverHint(title: "Reset Zoom", shortcut: "⌘0", detail: "Reset canvas magnification to 100% and re-center origin.", owner: "toolbar.zoomReset")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.zoomReset")
                 }
             }
 
@@ -302,9 +303,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Zoom In")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Zoom In", shortcut: "⌘+", detail: "Zoom in canvas viewport.")
+                    viewModel.setHoverHint(title: "Zoom In", shortcut: "⌘+", detail: "Zoom in canvas viewport.", owner: "toolbar.zoomIn")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.zoomIn")
                 }
             }
 
@@ -323,9 +324,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Fit All in Window")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Fit All in Window", shortcut: "⌘1 / F", detail: "Scale and center canvas viewport so all concepts fit neatly inside the window (press ^⌘F for macOS Fullscreen).")
+                    viewModel.setHoverHint(title: "Fit All in Window", shortcut: "⌘1 / F", detail: "Scale and center canvas viewport so all concepts fit neatly inside the window (press ^⌘F for macOS Fullscreen).", owner: "toolbar.zoomFit")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.zoomFit")
                 }
             }
         }
@@ -345,9 +346,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Save Document")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Save Document", shortcut: "⌘S", detail: "Save concept map to native JSON document (.lvue).")
+                    viewModel.setHoverHint(title: "Save Document", shortcut: "⌘S", detail: "Save concept map to native JSON document (.lvue).", owner: "toolbar.save")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.save")
                 }
             }
 
@@ -362,9 +363,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Export")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Export", shortcut: "⌘E", detail: "Export 2x Retina PNG or Infinite-Resolution Vector PDF.")
+                    viewModel.setHoverHint(title: "Export", shortcut: "⌘E", detail: "Export 2x Retina PNG or Infinite-Resolution Vector PDF.", owner: "toolbar.export")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.export")
                 }
             }
 
@@ -379,9 +380,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Import Tufts VUE")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Import Tufts VUE", shortcut: "⇧⌘I", detail: "Import legacy Tufts VUE XML concept map (.vue).")
+                    viewModel.setHoverHint(title: "Import Tufts VUE", shortcut: "⇧⌘I", detail: "Import legacy Tufts VUE XML concept map (.vue).", owner: "toolbar.importVUE")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.importVUE")
                 }
             }
 
@@ -402,9 +403,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Present Pathways")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Present Pathways", shortcut: "⌘P", detail: "Walk through the map fullscreen, step by step along your pathway. Press P on a concept to add it. Navigate with Space or Arrows.")
+                    viewModel.setHoverHint(title: "Present Pathways", shortcut: "⌘P", detail: "Walk through the map fullscreen, step by step along your pathway. Press P on a concept to add it. Navigate with Space or Arrows.", owner: "toolbar.present")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.present")
                 }
             }
 
@@ -427,9 +428,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Formatting Inspector")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Formatting Inspector", shortcut: "⌘I", detail: "Show/hide formatting panel for shapes, colors, fonts, and container auto-layout.")
+                    viewModel.setHoverHint(title: "Formatting Inspector", shortcut: "⌘I", detail: "Show/hide formatting panel for shapes, colors, fonts, and container auto-layout.", owner: "toolbar.inspector")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.inspector")
                 }
             }
 
@@ -444,9 +445,9 @@ public struct ToolbarView: View {
             .accessibilityLabel("Quick Manual")
             .onHover { h in
                 if h {
-                    viewModel.setHoverHint(title: "Quick Manual", shortcut: "⌘?", detail: "Open LiteVUE Interactive Quick Operating Manual & Shortcuts.")
+                    viewModel.setHoverHint(title: "Quick Manual", shortcut: "⌘?", detail: "Open LiteVUE Interactive Quick Operating Manual & Shortcuts.", owner: "toolbar.help")
                 } else {
-                    viewModel.clearHoverHint()
+                    viewModel.clearHoverHint(owner: "toolbar.help")
                 }
             }
         }

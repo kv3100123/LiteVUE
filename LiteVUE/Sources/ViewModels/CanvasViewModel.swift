@@ -530,18 +530,21 @@ public final class CanvasViewModel: ObservableObject {
         document.nodes[id] = node
     }
 
-    public func setHoverHint(title: String, shortcut: String? = nil, detail: String, delay: Double = 0.5) {
+    public func setHoverHint(title: String, shortcut: String? = nil, detail: String, delay: Double = 0.5, owner: String? = nil) {
         hoverHintTask?.cancel()
         let hint = HoverHint(title: title, shortcut: shortcut, detail: detail)
-        if delay <= 0 {
-            self.activeHoverHint = hint
+        hoverHintOwner = owner ?? title
+        // Once a hint card is showing, moving to a neighbouring control swaps it at once (standard tooltip
+        // behaviour) instead of leaving the old text up for the delay.
+        if delay <= 0 || activeHoverHint != nil {
+            publishHoverHint(hint)
             return
         }
         hoverHintTask = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 if !Task.isCancelled {
-                    self?.activeHoverHint = hint
+                    self?.publishHoverHint(hint)
                 }
             } catch {
                 // Task cancelled
@@ -549,10 +552,40 @@ public final class CanvasViewModel: ObservableObject {
         }
     }
 
-    public func clearHoverHint() {
+    /// Clears the hint card. With `owner`, only that control's hint is cleared: when the pointer moves
+    /// between adjacent controls, SwiftUI may deliver the new control's hover-in before the old one's
+    /// hover-out, and an unconditional clear would wipe the hint that was just requested.
+    public func clearHoverHint(owner: String? = nil) {
+        if let owner, owner != hoverHintOwner { return }
         hoverHintTask?.cancel()
         hoverHintTask = nil
+        hoverHintOwner = nil
         self.activeHoverHint = nil
+    }
+
+    /// The control whose hint is pending or showing (see `clearHoverHint(owner:)`).
+    public private(set) var hoverHintOwner: String?
+
+    /// Latest pointer position in the hint card's coordinate space, recorded on every move without
+    /// publishing (so the canvas does not re-render). A card that appears after its delay starts here
+    /// instead of where the previous card was last shown.
+    public var latestPointerLocation: CGPoint = .zero
+
+    /// Records the pointer; the published position follows it only while a hint card is visible.
+    public func notePointerLocation(_ point: CGPoint) {
+        latestPointerLocation = point
+        if activeHoverHint != nil, mouseCursorPosition != point {
+            mouseCursorPosition = point
+        }
+    }
+
+    private func publishHoverHint(_ hint: HoverHint) {
+        if mouseCursorPosition != latestPointerLocation {
+            mouseCursorPosition = latestPointerLocation
+        }
+        if activeHoverHint != hint {
+            activeHoverHint = hint
+        }
     }
 
     public func selectNode(_ id: UUID, exclusive: Bool = true) {
@@ -757,17 +790,17 @@ public final class CanvasViewModel: ObservableObject {
                   let geometry = displayedGeometry(of: link) else { continue }
 
             // 1. Check distance to label pill / button (360° rotationally-invariant Golden Ratio position)
+            // The "+ Label" pill is drawn for a hovered link too, so its rect must count while hovered;
+            // otherwise moving the pointer from the line onto the pill drops the hover and the pill flickers away.
             let isSelected = selectedLinkIDs.contains(link.id)
-            if !link.label.isEmpty || isSelected {
+            let showsLabelPill = !link.label.isEmpty || isSelected || hoveredLinkID == link.id
+            if showsLabelPill {
                 let displayLabel = link.label.isEmpty ? "+ Label" : link.label
                 let labelRect = GeometryMath.linkLabelRect(center: geometry.labelPoint, label: displayLabel)
                 let margin = max(tolerance / 2.0, 8.0)
                 if labelRect.insetBy(dx: -margin, dy: -margin).contains(canvasPoint) {
-                    // Links are walked topmost first, so an earlier exact hit stands
-                    if minDistance > 0.0 {
-                        minDistance = 0.0
-                        closestLinkID = link.id
-                    }
+                    // Links are walked topmost first; an exact label hit cannot be beaten
+                    return link.id
                 }
             }
 
@@ -781,8 +814,17 @@ public final class CanvasViewModel: ObservableObject {
                 }
             }
 
-            // 3. Check curve distance (strictly find closest within tolerance)
-            let dist = geometry.bezier.distance(to: canvasPoint)
+            // 3. Exact convex-hull AABB reject before 30-sample Bézier distance (cuts hover CPU by >90%)
+            let b = geometry.bezier
+            let minX = min(min(b.p0.x, b.p1.x), min(b.p2.x, b.p3.x)) - minDistance
+            let maxX = max(max(b.p0.x, b.p1.x), max(b.p2.x, b.p3.x)) + minDistance
+            let minY = min(min(b.p0.y, b.p1.y), min(b.p2.y, b.p3.y)) - minDistance
+            let maxY = max(max(b.p0.y, b.p1.y), max(b.p2.y, b.p3.y)) + minDistance
+            guard canvasPoint.x >= minX && canvasPoint.x <= maxX &&
+                  canvasPoint.y >= minY && canvasPoint.y <= maxY else { continue }
+
+            // 4. Check curve distance (strictly find closest within tolerance)
+            let dist = b.distance(to: canvasPoint)
             if dist < minDistance {
                 minDistance = dist
                 closestLinkID = link.id

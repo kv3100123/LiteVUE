@@ -190,13 +190,11 @@ public struct MainWindowView: View {
         }
         .frame(minWidth: 960, minHeight: 640)
             .onContinuousHover { phase in
-                if viewModel.activeHoverHint != nil {
-                    switch phase {
-                    case .active(let loc):
-                        viewModel.mouseCursorPosition = loc
-                    case .ended:
-                        break
-                    }
+                switch phase {
+                case .active(let loc):
+                    viewModel.notePointerLocation(loc)
+                case .ended:
+                    viewModel.clearHoverHint()
                 }
             }
         }
@@ -772,8 +770,12 @@ public struct MainWindowView: View {
                 return event
             }
 
-            // If the user is currently editing a node or link inline, allow Escape to cancel, Cmd+Return to commit, and Shift/Option+Return to insert newline
+            // If the user is currently editing a node or link inline, allow Escape to cancel, Cmd+Return to commit, and Shift/Option+Return to insert newline.
+            // While an IME (e.g. Chinese Pinyin) has uncommitted marked text, pass Return/Escape straight to the IME.
             if viewModel.editingNodeID != nil || viewModel.editingLinkID != nil {
+                if (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true {
+                    return event
+                }
                 if event.keyCode == 53 { // Escape
                     viewModel.cancelEditing()
                     return nil
@@ -814,6 +816,9 @@ public struct MainWindowView: View {
 
             // If focused in an active text input client:
             if isTypingInTextInput {
+                if (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true {
+                    return event
+                }
                 // Escape key blurs/resigns focus from text field back to canvas
                 if event.keyCode == 53 {
                     NSApp.keyWindow?.makeFirstResponder(nil)
@@ -1125,13 +1130,14 @@ public struct MainWindowView: View {
             return event
         }
 
-        // Add mouse tracking monitor for instant cursor hover hint cards (strictly gated to avoid redundant canvas renders)
+        // Track latest pointer location without publishing unless a hint card is visible,
+        // so cards appear directly at the current cursor with zero stale jump or canvas re-renders.
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged]) { [weak viewModel] (event: NSEvent) -> NSEvent? in
-            guard let vm = viewModel, vm.activeHoverHint != nil else { return event }
-            if let window = NSApp.keyWindow {
+            guard let vm = viewModel else { return event }
+            if let window = event.window ?? NSApp.keyWindow {
                 let loc = event.locationInWindow
                 let contentHeight = window.contentView?.frame.height ?? window.frame.height
-                vm.mouseCursorPosition = CGPoint(x: loc.x, y: contentHeight - loc.y)
+                vm.notePointerLocation(CGPoint(x: loc.x, y: contentHeight - loc.y))
             }
             return event
         }

@@ -21,7 +21,7 @@ LiteVUE brings classic concept-mapping workflows to Apple Silicon and Intel Macs
 - **Pathways & Fullscreen Presentation** — Sequence key concepts into guided walkthrough pathways and present fullscreen directly from the canvas.
 - **Tufts VUE Compatibility & Clean JSON Format** — Opens legacy `.vue` XML maps and saves human-readable `.lvue` JSON files with debounced autosave, crash recovery, and unsaved-changes protection.
 - **Publication-Grade Export** — Export crisp 2× Retina PNGs, true vector PDFs, and structured Markdown outlines.
-- **100% Offline & Lightweight** — ~4 MB universal macOS binary, no account, no internet connection required.
+- **100% Offline & Lightweight** — ~2.3 MB universal macOS binary, no account, no internet connection required.
 
 ---
 
@@ -97,7 +97,7 @@ LiteVUE makes **no network requests** and collects **no analytics or telemetry**
 LiteVUE was created out of appreciation for Tufts University's pioneering **[Visual Understanding Environment (VUE)](https://github.com/VUE/VUE)**, whose spatial thinking model (freeform concept nodes, labeled curved links, nested containers, and presentation pathways) remains timeless — even though its legacy Java/Swing desktop runtime feels dated on modern macOS.
 
 - **Carried forward:** Concept nodes, labeled curved relationships, recursive nested containers, 8-handle resizing, pathway walkthroughs, and `.vue` XML map import.
-- **Rebuilt natively:** Pure SwiftUI/AppKit/CoreGraphics architecture, 120 fps canvas panning/zooming, depth-scaled nested typography, structured text notes, clean JSON `.lvue` storage, vector PDF & Markdown outline export, and ~4 MB universal binary with no JVM.
+- **Rebuilt natively:** Pure SwiftUI/AppKit/CoreGraphics architecture, 120 fps canvas panning/zooming, depth-scaled nested typography, structured text notes, clean JSON `.lvue` storage, vector PDF & Markdown outline export, and ~2.3 MB universal binary with no JVM.
 
 - LiteVUE is licensed under the **[Apache License 2.0](LICENSE)** (Copyright © 2026 Peiliang Sun).
 - LiteVUE is an independent open-source project and is **not affiliated with or endorsed by Tufts University**.

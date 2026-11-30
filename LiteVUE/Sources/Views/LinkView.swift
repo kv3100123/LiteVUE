@@ -106,7 +106,7 @@ public struct LinkView: View {
                     path.addCurve(to: p3, control1: p1, control2: p2)
                 }
                 .stroke(strokeColor, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .shadow(color: isSelected ? Color.blue.opacity(0.35) : Color.black.opacity(0.1), radius: (isSelected ? 4 : 1) * z, y: 1 * z)
+                .shadow(color: isSelected ? Color.blue.opacity(0.35) : .clear, radius: isSelected ? 4 * z : 0, y: isSelected ? 1 * z : 0)
                 .allowsHitTesting(false)
 
                 // 3. Arrowhead at Target in true strokeColor
@@ -158,12 +158,12 @@ public struct LinkView: View {
                                     .fixedSize()
                                     .background(
                                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                                            .fill(Material.ultraThinMaterial)
-                                            .shadow(color: Color.black.opacity(0.18), radius: 3 * z, x: 0, y: 1.5 * z)
+                                            .fill(Color(NSColor.windowBackgroundColor).opacity(0.92))
+                                            .shadow(color: Color.black.opacity(0.14), radius: 2.5 * z, x: 0, y: 1 * z)
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                                            .stroke(isSelected ? Color.blue : Color.white.opacity(0.2), lineWidth: 1 * z)
+                                            .stroke(isSelected ? Color.blue : Color.primary.opacity(0.14), lineWidth: 1 * z)
                                     )
                                     .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                                     .contextMenu {
@@ -179,8 +179,8 @@ public struct LinkView: View {
                                     .fixedSize()
                                     .background(
                                         Capsule()
-                                            .fill(Material.ultraThinMaterial)
-                                            .shadow(color: Color.black.opacity(0.12), radius: 2 * z)
+                                            .fill(Color(NSColor.windowBackgroundColor).opacity(0.92))
+                                            .shadow(color: Color.black.opacity(0.10), radius: 2 * z)
                                     )
                                     .overlay(
                                         Capsule()
