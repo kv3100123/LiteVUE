@@ -1901,9 +1901,10 @@ struct VerificationSuite {
         let noteContNode = domain43VM.document.nodes[noteWithLongTextID]!
         let childCNode = domain43VM.document.nodes[child43C]!
         let measuredNoteH = GeometryMath.textNoteContentHeight(for: longNoteText, fontSize: noteContNode.fontSize, width: noteContNode.width)
+        let noteDividerY = ContainmentEngine.textNoteHeaderDividerY(for: noteContNode)
         let effectiveH = ContainmentEngine.effectiveHeaderHeight(for: noteContNode)
 
-        assertTest(effectiveH >= measuredNoteH + 12.0, "effectiveHeaderHeight includes full note body plus calibrated 12pt divider & shelf separation (\(effectiveH) >= \(measuredNoteH + 12.0))")
+        assertTest(effectiveH >= noteDividerY, "effectiveHeaderHeight clears the visible note header divider (\(effectiveH) >= \(noteDividerY))")
         assertTest(childCNode.y >= noteContNode.y + measuredNoteH + 12.0, "Child node is placed strictly below note text with clean breathing margin (\(childCNode.y) >= \(noteContNode.y + measuredNoteH + 12.0))")
 
         // 43.3 Auto-layout maintains clean border clearance without excessive dead gap
@@ -3645,6 +3646,19 @@ struct VerificationSuite {
             assertTest(abs(curvedGeom.end.y - outerHeaderBottom) < 0.5, "Curved Child->Container link stays anchored on container header bottom")
             assertTest(curvedGeom.end.x >= outer.effectiveRect.minX + 17.5 && curvedGeom.end.x <= outer.effectiveRect.maxX - 17.5,
                        "Curved Child->Container header anchor stays within container header bounds")
+
+            // 4. Short 1-line text note container has no dead zone below its visible hairline divider
+            let shortNoteID = vm.addTextbox(at: CGPoint(x: 800, y: 100), text: "Note")
+            let shortNoteBefore = vm.document.nodes[shortNoteID]!
+            // Drop child near the top edge of the note to verify the ceiling sits right below the visible divider
+            let noteChildID = vm.addNode(at: CGPoint(x: 800, y: shortNoteBefore.y + 20), label: "Near Top", width: 80, height: 32)
+            ContainmentEngine.dockNode(childID: noteChildID, into: shortNoteID, in: &vm.document)
+            let shortNote = vm.document.nodes[shortNoteID]!
+            let noteChild = vm.document.nodes[noteChildID]!
+            let expectedCeiling = shortNote.y + ContainmentEngine.effectiveHeaderHeight(for: shortNote) + LayoutConstants.containerPadding
+            assertTest(ContainmentEngine.effectiveHeaderHeight(for: shortNote) <= 32.0, "1-line Note container header height matches its visible divider (<= 32pt)")
+            assertTest(abs(noteChild.y - expectedCeiling) < 1.0 && noteChild.y <= shortNote.y + 46.0,
+                       "Child inside 1-line Note can sit cleanly right below the divider (\(noteChild.y) == \(expectedCeiling))")
         }
 
         print("\n==================================================")

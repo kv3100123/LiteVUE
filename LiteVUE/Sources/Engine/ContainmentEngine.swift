@@ -67,8 +67,10 @@ public struct ContainmentEngine {
     /// For text note containers, returns the full measured height of the note memo body + divider spacing.
     public static func effectiveHeaderHeight(for container: NodeModel, baseHeaderHeight: CGFloat = LayoutConstants.containerHeaderHeight) -> CGFloat {
         if container.isTextNote && container.shape == .rectangle {
-            let noteH = GeometryMath.textNoteContentHeight(for: container.label, fontSize: container.fontSize, width: container.width)
-            return noteH + 12.0 // full note body + divider padding (5pt top + 0.75pt line + 5pt bottom) + shelf separation
+            // Track the actual visible hairline divider (6pt top + measured text + 5pt + 1pt divider)
+            // rather than the 50pt standalone note floor, so short notes don't leave a dead zone below the header.
+            let dividerY = textNoteHeaderDividerY(for: container)
+            return max(baseHeaderHeight, ceil(dividerY) + 1.0)
         } else {
             let lines = container.label.components(separatedBy: "\n")
             return max(baseHeaderHeight, CGFloat(lines.count) * (container.fontSize * 1.35) + 16.0)
