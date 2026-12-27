@@ -61,6 +61,17 @@ public struct InspectorView: View {
         InspectorNodeContentSection(node: node, viewModel: viewModel)
             .id(node.id)
 
+        // Meaning: what the unit is. Its shape and colour follow from LookTable.
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Meaning")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(Color.secondary)
+            HStack(spacing: 8) {
+                if !node.isContainer && !node.isTextNote { meaningPicker("Kind", group: "kind", node: node) }
+                meaningPicker("Status", group: "status", node: node)
+            }
+        }
+
         // Visual Geometric Shape Picker (Supports all 5 shapes including Rectangle)
         if !node.isContainer && !node.isTextNote {
             VStack(alignment: .leading, spacing: 6) {
@@ -109,6 +120,8 @@ public struct InspectorView: View {
                 }
             }
         }
+
+        markSection(id: node.id, mark: node.mark)
 
         // Link / File attached to the node (VUE resources)
         VStack(alignment: .leading, spacing: 4) {
@@ -372,6 +385,37 @@ public struct InspectorView: View {
         pathwayStepSection(node: node)
     }
 
+    /// "Look at this": an orange frame on the canvas with the person's words, also told to an AI that reads the map.
+    @ViewBuilder
+    private func markSection(id: UUID, mark: String?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Mark as worth a look (M)", isOn: Binding(get: { mark != nil }, set: { viewModel.setMark(id: id, to: $0 ? "" : nil) }))
+                .toggleStyle(.checkbox)
+                .font(.system(size: 11, weight: .medium))
+            if let mark {
+                TextField("Why? For example: is this still true?", text: Binding(get: { mark }, set: { viewModel.setMark(id: id, to: $0) }))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11))
+            }
+        }
+        .controlSize(.small)
+    }
+
+    private func meaningPicker(_ title: String, group: String, node: NodeModel) -> some View {
+        // A text note is made with the text tool, not by retagging a unit
+        let tags = LookTable.current.tags(in: group).filter { $0 != "note" }
+        return Picker(title, selection: Binding(
+            get: { node.tags.first { LookTable.current.group(of: $0) == group } ?? "" },
+            set: { viewModel.setTag(id: node.id, group: group, to: $0.isEmpty ? nil : $0) }
+        )) {
+            Text("No \(title.lowercased())").tag("")
+            ForEach(tags, id: \.self) { Text($0.capitalized).tag($0) }
+        }
+        .labelsHidden()
+        .controlSize(.small)
+        .accessibilityLabel(title)
+    }
+
     // MARK: - Pathway Authoring
 
     private func pathwayTitle(of entry: PathwayEntry) -> String {
@@ -535,6 +579,13 @@ public struct InspectorView: View {
                 .font(.system(size: 12, weight: .medium))
                 .frame(maxWidth: .infinity)
         }
+        Button {
+            viewModel.toggleMark()
+        } label: {
+            Label("Mark or Unmark (M)", systemImage: "bookmark")
+                .font(.system(size: 12, weight: .medium))
+                .frame(maxWidth: .infinity)
+        }
 
         VStack(spacing: 11) {
             Button {
@@ -674,6 +725,8 @@ public struct InspectorView: View {
             )
         }
 
+        markSection(id: link.id, mark: link.mark)
+
         // Arrowhead State
         VStack(alignment: .leading, spacing: 4) {
             Text("Direction")
@@ -732,6 +785,27 @@ public struct InspectorView: View {
             ), in: 1...6, step: 1, onEditingChanged: sliderUndoScope)
         }
 
+        if let geometry = viewModel.displayedGeometry(of: link), geometry.isLoop {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Loop")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Color.secondary)
+                Picker("", selection: Binding(
+                    get: { link.loop?.side },
+                    set: { viewModel.setLinkLoopSide(id: link.id, $0) }
+                )) {
+                    Text("Auto").tag(LoopSide?.none)
+                    Text("Left").tag(LoopSide?.some(.left))
+                    Text("Below").tag(LoopSide?.some(.bottom))
+                    Text("Right").tag(LoopSide?.some(.right))
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Text("Or drag the round handle.")
+                    .font(.system(size: 10))
+                    .foregroundColor(Color.secondary)
+            }
+        } else {
         // Curvature Offset Slider
         VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -761,6 +835,7 @@ public struct InspectorView: View {
                 .foregroundColor(Color.blue)
                 .padding(.top, 2)
             }
+        }
         }
     }
 

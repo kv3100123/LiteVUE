@@ -14,6 +14,10 @@ public struct NodeView: View {
     public let isLinkToolActive: Bool
     public let isPanToolActive: Bool
     public let isConnectionCandidate: Bool
+    /// At one end of a selected link: a soft highlight, clearly weaker than being selected.
+    public let isLinkEnd: Bool
+    private var plainBorder: Bool { !isSelected && !isLinkEnd }
+    private var highlightColor: Color { isSelected ? Color.blue : Color.blue.opacity(0.6) }
     public let pathwayStep: Int?
     public let zoomScale: CGFloat
     public let onSelect: (Bool) -> Void
@@ -42,6 +46,7 @@ public struct NodeView: View {
     public let onUngroup: () -> Void
     public let onDuplicate: () -> Void
     public let onTogglePathway: () -> Void
+    public let onToggleMark: () -> Void
     public let onDelete: () -> Void
     /// Opens the attached link or file; `nil` resource removes it (VUE resources).
     public let onOpenResource: () -> Void
@@ -112,6 +117,7 @@ public struct NodeView: View {
         isLinkToolActive: Bool = false,
         isPanToolActive: Bool = false,
         isConnectionCandidate: Bool = false,
+        isLinkEnd: Bool = false,
         pathwayStep: Int? = nil,
         zoomScale: CGFloat = 1.0,
         onSelect: @escaping (Bool) -> Void,
@@ -138,6 +144,7 @@ public struct NodeView: View {
         onUngroup: @escaping () -> Void = {},
         onDuplicate: @escaping () -> Void = {},
         onTogglePathway: @escaping () -> Void = {},
+        onToggleMark: @escaping () -> Void = {},
         onDelete: @escaping () -> Void = {},
         onOpenResource: @escaping () -> Void = {},
         onRemoveResource: @escaping () -> Void = {}
@@ -152,6 +159,7 @@ public struct NodeView: View {
         self.isLinkToolActive = isLinkToolActive
         self.isPanToolActive = isPanToolActive
         self.isConnectionCandidate = isConnectionCandidate
+        self.isLinkEnd = isLinkEnd
         self.pathwayStep = pathwayStep
         self.zoomScale = zoomScale
         self.onSelect = onSelect
@@ -178,6 +186,7 @@ public struct NodeView: View {
         self.onUngroup = onUngroup
         self.onDuplicate = onDuplicate
         self.onTogglePathway = onTogglePathway
+        self.onToggleMark = onToggleMark
         self.onDelete = onDelete
         self.onOpenResource = onOpenResource
         self.onRemoveResource = onRemoveResource
@@ -186,6 +195,15 @@ public struct NodeView: View {
     /// Canvas zoom. The node is drawn at its zoomed size (not drawn at 100% and stretched), so text and
     /// strokes stay sharp at every zoom: every size inside the node is multiplied by `z`.
     private var z: CGFloat { zoomScale }
+
+    /// Keeps notes inside the outline: a diamond or an ellipse is narrower where the text is.
+    private var noteInset: CGFloat {
+        switch node.shape {
+        case .diamond: return node.width * 0.18
+        case .ellipse: return node.width * 0.08 + 4
+        default: return 7
+        }
+    }
 
     public var body: some View {
         let isTextNote = (node.isTextNote && node.shape == .rectangle)
@@ -200,6 +218,7 @@ public struct NodeView: View {
                 .modifier(NodeShadowModifier(
                     isTextNote: isTextNote,
                     isSelected: isSelected,
+                    isLinkEnd: isLinkEnd,
                     fillColorHex: node.fillColorHex,
                     isContainer: node.isContainer,
                     zoom: z
@@ -230,16 +249,17 @@ public struct NodeView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         } else {
                             Text(node.label)
-                                .font(.system(size: node.fontSize * z, weight: .bold))
+                                .zoomed(node.fontSize, .bold, z, for: node.label)
                                 .foregroundColor(textColor)
                                 .lineLimit(node.isCollapsed ? 1 : 4)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .layoutPriority(1) // before the spacer, which would otherwise take half the room
                             // No double-tap gesture on the text itself: a child tap gesture holds the press, so a
                             // short drag that starts on the title never moved the box. The node-wide double-click
                             // (end of body) covers the title.
                         }
 
-                        Spacer()
+                        Spacer(minLength: 0)
 
                         // Child Count Badge (Option C: Minimal clean capsule count pill), tinted to read on the header color
                         if !node.childIDs.isEmpty {
@@ -260,9 +280,8 @@ public struct NodeView: View {
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, (10) * z)
-                    .padding(.top, (6) * z)
                     // Expanded: exactly the colored band, so everything drawn in the node's color drags the box
-                    .frame(height: node.isCollapsed ? nil : ContainmentEngine.headerBandHeight(for: node) * z, alignment: .top)
+                    .frame(height: (node.isCollapsed ? LayoutConstants.collapsedContainerHeight : ContainmentEngine.headerBandHeight(for: node)) * z, alignment: .center)
                     .modifier(ConditionalDragModifier(isEnabled: isExpandedContainer, gesture: nodeDragGesture))
                     .onHover { hovering in
                         if isExpandedContainer {
@@ -289,7 +308,7 @@ public struct NodeView: View {
 
                             let firstLine = node.label.components(separatedBy: "\n").first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? node.label
                             Text(firstLine.strippedFormattingPrefix)
-                                .font(.system(size: node.fontSize * z, weight: .bold))
+                                .zoomed(node.fontSize, .bold, z, for: firstLine)
                                 .foregroundColor(textColor)
                                 .lineLimit(1)
 
@@ -312,7 +331,7 @@ public struct NodeView: View {
                             .buttonStyle(.plain)
                         }
                         .padding(.horizontal, (8) * z)
-                        .padding(.top, (6) * z)
+                        .frame(height: LayoutConstants.collapsedContainerHeight * z, alignment: .center)
                     } else {
                         // Expanded Text Note Container: Full memo card + floating top-right controls + subtle divider + bottom shelf
                         ZStack(alignment: .topTrailing) {
@@ -432,7 +451,7 @@ public struct NodeView: View {
                                 .joined(separator: "\n")
 
                             Text(cleanConceptText)
-                                .font(.system(size: node.fontSize * z, weight: .bold))
+                                .zoomed(node.fontSize, .bold, z, for: cleanConceptText)
                                 .foregroundColor(textColor)
                                 .multilineTextAlignment(isTextCentered ? .center : .leading)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -442,10 +461,9 @@ public struct NodeView: View {
 
                         if !node.notes.isEmpty && !isEditing {
                             Text(node.notes)
-                                .font(.system(size: 10 * z))
+                                .zoomed(10, .regular, z, for: node.notes)
                                 .foregroundColor(textColor.opacity(0.75))
-                                .lineLimit(4)
-                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, noteInset * z) // as many lines as the unit has room for
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isTextNote ? .topLeading : (isTextCentered ? .center : .leading))
@@ -486,7 +504,7 @@ public struct NodeView: View {
                 }
             }
         }
-        .frame(width: node.width * z, height: (node.isCollapsed ? LayoutConstants.collapsedContainerHeight : node.height) * z)
+        .frame(width: node.effectiveRect.width * z, height: node.effectiveRect.height * z)
         .contentShape(Rectangle())
         .opacity(isBeingDragged ? 0.65 : 1.0)
         .animation(.easeInOut(duration: 0.15), value: isBeingDragged)
@@ -668,6 +686,12 @@ public struct NodeView: View {
                 }
             }
 
+            Button {
+                onToggleMark()
+            } label: {
+                Label(node.mark == nil ? "Mark (M)" : "Remove Mark (M)", systemImage: "bookmark")
+            }
+
             if node.resource != nil {
                 Divider()
                 Button {
@@ -697,8 +721,8 @@ public struct NodeView: View {
         if node.isContainer {
             if isTextNote {
                 // Text Note Container: preserves memo card appearance (flat card, hairline stroke, 2pt rounded corners, left accent strip)
-                let activeBorderColor = isDropHighlight ? dropHighlightColor : (isSelected ? Color.blue : strokeColor.opacity(0.40))
-                let activeBorderWidth: CGFloat = isDropHighlight ? 3.0 : (isSelected ? 2.5 : 0.75)
+                let activeBorderColor = isDropHighlight ? dropHighlightColor : (plainBorder ? strokeColor.opacity(0.40) : highlightColor)
+                let activeBorderWidth: CGFloat = isDropHighlight ? 3.0 : (plainBorder ? 0.75 : 2.5)
                 // Expanded: the note text (header, drags the box) keeps the note's color; the shelf below is lighter
                 RoundedRectangle(cornerRadius: 2 * z)
                     .fill(Color(hex: node.fillColorHex).opacity(node.isCollapsed ? 0.95 : 0.42))
@@ -718,8 +742,8 @@ public struct NodeView: View {
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 2 * z))
             } else {
-                let containerBorderColor = isDropHighlight ? dropHighlightColor : (isSelected ? Color.blue : strokeColor.opacity(0.75))
-                let containerBorderWidth: CGFloat = isDropHighlight ? 3.0 : (isSelected ? 2.5 : max(1.75, node.strokeWidth))
+                let containerBorderColor = isDropHighlight ? dropHighlightColor : (plainBorder ? strokeColor.opacity(0.75) : highlightColor)
+                let containerBorderWidth: CGFloat = isDropHighlight ? 3.0 : (plainBorder ? max(1.75, node.strokeWidth) : 2.5)
 
                 // Expanded: header band in the node's own color (the part that drags the box), lighter body below
                 RoundedRectangle(cornerRadius: 18 * z)
@@ -742,8 +766,8 @@ public struct NodeView: View {
                     )
             }
         } else {
-            let activeBorderColor = isDropHighlight ? dropHighlightColor : (isSelected ? Color.blue : (isTextNote ? strokeColor.opacity(0.40) : strokeColor))
-            let activeBorderWidth: CGFloat = isDropHighlight ? 3.0 : (isSelected ? 2.5 : (isTextNote ? 0.75 : max(1.75, node.strokeWidth)))
+            let activeBorderColor = isDropHighlight ? dropHighlightColor : (plainBorder ? (isTextNote ? strokeColor.opacity(0.40) : strokeColor) : highlightColor)
+            let activeBorderWidth: CGFloat = isDropHighlight ? 3.0 : (plainBorder ? (isTextNote ? 0.75 : max(1.75, node.strokeWidth)) : 2.5)
 
             switch node.shape {
             case .roundedRect:
@@ -817,11 +841,11 @@ struct TextNoteBodyView: View {
                             .font(.system(size: fontSize))
                     } else if line.hasPrefix("# ") {
                         Text(line.dropFirst(2))
-                            .font(.system(size: GeometryMath.noteFontSize(for: .heading1, base: fontSize), weight: .bold))
+                            .zoomed(GeometryMath.noteFontSize(for: .heading1, base: fontSize / zoom), .bold, zoom, for: line)
                             .foregroundColor(textColor)
                     } else if line.hasPrefix("## ") {
                         Text(line.dropFirst(3))
-                            .font(.system(size: GeometryMath.noteFontSize(for: .heading2, base: fontSize), weight: .semibold))
+                            .zoomed(GeometryMath.noteFontSize(for: .heading2, base: fontSize / zoom), .semibold, zoom, for: line)
                             .foregroundColor(textColor)
                     } else if line.hasPrefix("• ") {
                         HStack(alignment: .top, spacing: 4 * zoom) {
@@ -829,7 +853,7 @@ struct TextNoteBodyView: View {
                                 .font(.system(size: fontSize, weight: .bold))
                                 .foregroundColor(textColor)
                             Text(line.dropFirst(2))
-                                .font(.system(size: fontSize, weight: .regular))
+                                .zoomed(fontSize / zoom, .regular, zoom, for: line)
                                 .foregroundColor(textColor)
                         }
                     } else if let match = line.range(of: #"^\d+\.\s+"#, options: .regularExpression) {
@@ -839,12 +863,12 @@ struct TextNoteBodyView: View {
                                 .font(.system(size: fontSize, weight: .semibold, design: .monospaced))
                                 .foregroundColor(textColor)
                             Text(line.dropFirst(numPrefix.count))
-                                .font(.system(size: fontSize, weight: .regular))
+                                .zoomed(fontSize / zoom, .regular, zoom, for: line)
                                 .foregroundColor(textColor)
                         }
                     } else {
                         Text(line)
-                            .font(.system(size: fontSize, weight: .regular))
+                            .zoomed(fontSize / zoom, .regular, zoom, for: line)
                             .foregroundColor(textColor)
                     }
                 }
@@ -1154,15 +1178,16 @@ extension ResizeHandlePosition {
 private struct NodeShadowModifier: ViewModifier {
     let isTextNote: Bool
     let isSelected: Bool
+    let isLinkEnd: Bool
     let fillColorHex: String
     let isContainer: Bool
     let zoom: CGFloat
 
     func body(content: Content) -> some View {
         let z = zoom
-        if isSelected {
+        if isLinkEnd && !isSelected {
             content
-                .shadow(color: Color.blue.opacity(0.55), radius: 10 * z, x: 0 * z, y: 0 * z)
+                .shadow(color: Color.blue.opacity(0.35), radius: 7 * z, x: 0, y: 0)
         } else if isTextNote {
             // Textblock Note (standalone or container): Quiet, flat memo elevation
             content
@@ -1194,5 +1219,35 @@ private struct ConditionalDragModifier<G: Gesture>: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+// MARK: - Text at Any Zoom
+
+extension Text {
+    /// Text at `size` × `zoom` that takes exactly `zoom` times the room it takes at 100%. The system font spaces small
+    /// sizes wider and large ones tighter, so without this, titles were cut off and lines broke elsewhere at other zooms.
+    @MainActor func zoomed(_ size: CGFloat, _ weight: Font.Weight, _ zoom: CGFloat, for string: String) -> Text {
+        let text = font(.system(size: size * zoom, weight: weight))
+        // Chinese, Japanese and Korean fonts have the same spacing at every size
+        guard zoom != 1, !string.unicodeScalars.contains(where: { $0.value > 0x2E80 }) else { return text }
+        return text.tracking(ZoomTracking.value(size: size, weight: weight, zoom: zoom))
+    }
+}
+
+@MainActor private enum ZoomTracking {
+    private struct Key: Hashable { let size: CGFloat, weight: Font.Weight, zoom: CGFloat }
+    private static var known: [Key: CGFloat] = [:]
+
+    static func value(size: CGFloat, weight: Font.Weight, zoom: CGFloat) -> CGFloat {
+        let key = Key(size: size, weight: weight, zoom: zoom)
+        if let value = known[key] { return value }
+        let sample = "The quick brown fox jumps over a lazy dog" as NSString
+        let font: NSFont.Weight = weight == .bold ? .bold : weight == .semibold ? .semibold : .regular
+        func width(_ size: CGFloat) -> CGFloat { sample.size(withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: font)]).width }
+        let value = (width(size) * zoom - width(size * zoom)) / CGFloat(sample.length)
+        if known.count > 2000 { known.removeAll() } // a long pinch passes through many zooms
+        known[key] = value
+        return value
     }
 }

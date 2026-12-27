@@ -9,7 +9,7 @@ status: "active"
 # Special Design: Depth-Scaled Nesting, 5-Level Size Ladder & AI Plan Canvas
 
 Status: discussion only. Nothing here is implemented. Companion to
-[SPECIAL_AI_INTERACTION_AND_LVUE_DESIGN.md](SPECIAL_AI_INTERACTION_AND_LVUE_DESIGN.md).
+`.ai/cold_archive/early_ai_format_design_202610.md` (working log, not published).
 
 ## 0. Baseline observed on disk (2026-11-26)
 

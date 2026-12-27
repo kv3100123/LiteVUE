@@ -9,6 +9,7 @@
 #   LITEVUE_SIGN_IDENTITY="-"      "-" = ad-hoc (testers must bypass Gatekeeper once);
 #                                  "Developer ID Application: Name (TEAMID)" for a public release,
 #                                  then run publication/scripts/notarize.sh
+#   LITEVUE_DIST="dist/next"       another output folder, for example while dist/LiteVUE.app is open
 #   LITEVUE_VERSION, LITEVUE_BUILD, LITEVUE_BUNDLE_ID, LITEVUE_COPYRIGHT_HOLDER
 set -euo pipefail
 
@@ -19,11 +20,11 @@ BUILD_DIR="$WORKSPACE/build"
 APP_DIR="$BUILD_DIR/LiteVUE.app"
 BIN_DIR="$APP_DIR/Contents/MacOS"
 RES_DIR="$APP_DIR/Contents/Resources"
-DIST_DIR="$ROOT/dist"
+DIST_DIR="${LITEVUE_DIST:-$ROOT/dist}"
 
 # ---- Release metadata: the About box and Finder read these from Info.plist ----
-VERSION="${LITEVUE_VERSION:-1.0.0-beta.2}"
-BUILD_NUMBER="${LITEVUE_BUILD:-3}"
+VERSION="${LITEVUE_VERSION:-2.0.0-beta.1}"
+BUILD_NUMBER="${LITEVUE_BUILD:-12}"
 BUNDLE_ID="${LITEVUE_BUNDLE_ID:-io.github.kv3100123.litevue}"
 MIN_MACOS="14.0"   # keep in step with the -target below; Sources use macOS 14 SwiftUI APIs
 HOLDER="${LITEVUE_COPYRIGHT_HOLDER:-$(git -C "$ROOT" config user.name 2>/dev/null || echo "Peiliang Sun")}"
@@ -141,6 +142,7 @@ elif [ -f "$ROOT/VUE2/src/MacOS/VUE.icns" ]; then
     cp "$ROOT/VUE2/src/MacOS/VUE.icns" "$RES_DIR/AppIcon.icns"
 fi
 cp "$ROOT/USER_GUIDE.md" "$RES_DIR/USER_GUIDE.md"
+ditto "$WORKSPACE/Resources/litevue-map" "$RES_DIR/litevue-map"   # how AIs draw with the app (SKILL.md)
 if [ -f "$ROOT/examples/LiteVUE_Showcase.lvue" ]; then
     cp "$ROOT/examples/LiteVUE_Showcase.lvue" "$RES_DIR/LiteVUE_Showcase.lvue"
 fi

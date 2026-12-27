@@ -25,10 +25,42 @@ LiteVUE brings classic concept-mapping workflows to Apple Silicon and Intel Macs
 - **Recursive Nested Containers** — Drop any concept node or text note into a container to nest up to 4 levels deep with depth-scaled typography, automatic bounds protection, hairline dividers, and one-click sub-graph collapse (`[-]` / `[+]`).
 - **Complex Curved Bézier Links** — Connect nodes freely across container boundaries with smooth cubic Bézier splines, automatic multi-link bundle lanes, golden-ratio label placement, draggable curvature apex handles, and directional arrow cycling.
 - **Structured Text Notes & Rich Concept Nodes** — 5 vector node shapes (`Rounded Rect`, `Ellipse`, `Capsule`, `Diamond`, `Rectangle`), ITU-R BT.709 auto-contrasted text colors, 8-handle resizing with pinned edges, and structured note cards with headings & bullet lists.
+- **People and AIs on One Map** — A map is also plain text that any AI can write and read. An AI draws a map or changes yours; your layout, colours and words stay, and what changed is marked. No account and no server: a chat needs only copy and paste, and AI apps learn LiteVUE from one exported file.
+- **Lines You Can Follow** — Links go around concepts and titles, move aside when you put something on them, and show through where no way is free. A curve you shaped yourself is never changed.
 - **Pathways & Fullscreen Presentation** — Sequence key concepts into guided walkthrough pathways and present fullscreen directly from the canvas.
 - **Tufts VUE Compatibility & Clean JSON Format** — Opens legacy `.vue` XML maps and saves human-readable `.lvue` JSON files with debounced autosave, crash recovery, and unsaved-changes protection.
 - **Publication-Grade Export** — Export crisp 2× Retina PNGs, true vector PDFs, and structured Markdown outlines.
-- **100% Offline & Lightweight** — ~2.3 MB universal macOS binary, no account, no internet connection required.
+- **100% Offline & Lightweight** — ~5 MB download, no account, no internet connection required.
+
+---
+
+## Draw With an AI
+
+An AI writes plain text; LiteVUE works out the layout. This text gives the picture below:
+
+```
+Customer [start]
+Checkout
+Cart
+Card valid? [decision]
+Receipt [end]
+Why retry? [note]
+> About 4% of cards fail the first time
+
+Cart, Card valid?, Why retry? in Checkout
+Why retry? near Card valid?
+
+Customer -> Cart : adds items to
+Cart -> Card valid? : asks
+Card valid? -> Receipt : if yes, sends
+Card valid? -> Cart : if no, returns to
+```
+
+<p align="center"><img src="examples/map_from_text.png" alt="The map LiteVUE draws from the text above" width="420"></p>
+
+- **In any AI chat:** **AI ▸ Copy Map as Text**, paste it into the chat, and bring the answer back with **AI ▸ Update Map from Text**.
+- **In AI apps on your Mac** (Claude Code, Codex, Gemini CLI and others): **AI ▸ Export Guide for AI…** saves one file that teaches them to draw and change maps by themselves.
+- What the AI changed is marked in orange, and one undo takes it back. Mermaid flowcharts can be pasted, too.
 
 ---
 
@@ -68,7 +100,9 @@ Download the latest universal build (**Apple Silicon + Intel**) from **[GitHub R
 | Nest into container | Drag any node(s) over a container and drop (or `⌘G` to group) |
 | Duplicate node(s) | `⌥+Drag` or `⌘D` |
 | Font level up / down | `⌘]` / `⌘[` |
-| In-app Quick Manual | `⌘?` or **Help ▸ Quick Manual** |
+| Mark something for you or the AI | `M` |
+| Arrange the whole map | **Edit ▸ Auto-Layout Whole Map** |
+| In-app Quick Manual | `⌘?` or **Help ▸ LiteVUE Quick Manual** |
 
 See [USER_GUIDE.md](USER_GUIDE.md) for the complete offline manual.
 
@@ -79,7 +113,7 @@ See [USER_GUIDE.md](USER_GUIDE.md) for the complete offline manual.
 Requires macOS 14+ and Xcode Command Line Tools (`xcode-select --install`).
 
 ```bash
-# Run the 940+ model & geometry verification tests
+# Run the 1,270 model & geometry verification tests
 ./LiteVUE/compile_tests.sh
 
 # Build universal .app + .zip + .dmg in dist/
@@ -104,7 +138,7 @@ LiteVUE makes **no network requests** and collects **no analytics or telemetry**
 LiteVUE was created out of appreciation for Tufts University's pioneering **[Visual Understanding Environment (VUE)](https://github.com/VUE/VUE)**, whose spatial thinking model (freeform concept nodes, labeled curved links, nested containers, and presentation pathways) remains timeless — even though its legacy Java/Swing desktop runtime feels dated on modern macOS.
 
 - **Carried forward:** Concept nodes, labeled curved relationships, recursive nested containers, 8-handle resizing, pathway walkthroughs, and `.vue` XML map import.
-- **Rebuilt natively:** Pure SwiftUI/AppKit/CoreGraphics architecture, 120 fps canvas panning/zooming, depth-scaled nested typography, structured text notes, clean JSON `.lvue` storage, vector PDF & Markdown outline export, and ~2.3 MB universal binary with no JVM.
+- **Rebuilt natively:** Pure SwiftUI/AppKit/CoreGraphics architecture, smooth canvas panning/zooming, depth-scaled nested typography, structured text notes, clean JSON `.lvue` storage, vector PDF & Markdown outline export, and a small universal binary with no JVM.
 
 - LiteVUE is licensed under the **[Apache License 2.0](LICENSE)** (Copyright © 2026 Peiliang Sun).
 - LiteVUE is an independent open-source project and is **not affiliated with or endorsed by Tufts University**.

@@ -14,10 +14,10 @@ It opens Tufts VUE `.vue` maps and saves its own JSON `.lvue` format. **The prod
 
 | Path | What | Agent rule |
 | :--- | :--- | :--- |
-| `LiteVUE/Sources/` | The app (≈12 k lines, 19 files) | Read by section (see §4) |
-| `LiteVUE/Tests/VerificationSuite.swift` | The model test suite (≈3.5 k lines, 940 checks, 56 domains) | Grep for `--- Testing N` / `Test Domain` |
+| `LiteVUE/Sources/` | The app (≈12 k lines, 25 files) | Read by section (see §4) |
+| `LiteVUE/Tests/VerificationSuite.swift` | The model test suite (≈3.5 k lines; with `MapLanguageTests.swift`, `MapUpdateTests.swift`, `LinkLineTests.swift` and `LinkWayTests.swift` 1,270 checks, 74 domains) | Grep for `--- Testing N` / `Test Domain` |
 | `LiteVUE/Tests/UIHarness/` | UI harness: real CanvasView + synthetic mouse events + screenshots | Run after any gesture/handle/canvas change |
-| `requirements/00_OVERVIEW_AND_INDEX.md` | Spec index → 01–08 specs | Open the one spec for your area |
+| `requirements/00_OVERVIEW_AND_INDEX.md` | **Design document**: objective, principles, decisions, direction; index of specs 01–09 | Read it first, then only the one spec for your area |
 | `USER_GUIDE.md` | End-user manual (bundled into the app) | Update when behaviour changes |
 | `publication/` | Release, signing, sharing, licensing | Read before any release work |
 | `.ai/ACTIVE_SESSION.md` | Current mission log: open phases, owner decisions, metrics (≈80 lines) | Read it first |
@@ -63,18 +63,31 @@ Shared/                   Small cross-layer helpers (Color(hex:))
 | :--- | ---: | :--- |
 | `ViewModels/CanvasViewModel.swift` | 2592 | Autosave · lifecycle · undo history · viewport math · node ops · ordering, hit-testing, selection, move, text/font, resize, auto-fit/layout (the 1.1 k-line section) · links · containment · pathways · keyboard selection · clipboard · VUE commands · zoom |
 | `Views/InspectorView.swift` | 1334 | Node / multi-node / link inspectors, pathway authoring, map overview, native NSTextView editors |
-| `Views/MainWindowView.swift` | ≈1240 | Window layout, onboarding, status pill, document open/save/export, keyboard monitor, notification handlers |
+| `Views/MainWindowView.swift` | ≈1400 | Window layout, onboarding, status pill, document open/save/export, keyboard monitor, notification handlers |
 | `Views/NodeView.swift` | 1211 | Node rendering, text-note body, in-place label editor, 8 resize handles, shadows, drag modifier |
 | `Views/CanvasView.swift` | 827 | Canvas composition, node layer, gestures, grid |
 | `Engine/ContainmentEngine.swift` | 767 | Dock/undock, container auto-fit, min content bounds, font levels |
-| `Engine/GeometryMath.swift` | 686 | Vectors, cubic Bézier, shape ray-casting, link geometry, link bundles, resize math |
+| `Engine/GeometryMath.swift` | ≈800 | Vectors, cubic Bézier, shape ray-casting, link geometry, loops, link bundles, resize math |
 | `Engine/ExportEngine.swift` | 642 | PNG, vector PDF, Markdown outline |
+| `Engine/MapLanguage.swift` | ≈620 | Maps as text: rule card, reader, writer, Mermaid reader (spec 09) |
+| `Engine/LayoutEngine.swift` | ≈730 | Auto-layout of nested maps, link routing, free places for loops, `quality(of:)` |
+| `Engine/LookTable.swift` | ≈115 | Meaning → shape and colour: **the only place to add a tag or change its look** |
+| `Engine/MapUpdate.swift` | ≈320 | Changed text back into an existing map, keeping the person's work |
+| `Engine/MapChanges.swift` | ≈85 | What is new, changed or gone between two versions of a map, and what the person marked, one sentence each |
+| `Engine/Readability.swift` | ≈60 | How much one opened box asks a reader to keep in mind (used by the overview); how busy it is around a selected unit |
+| `Views/SelectionGlowView.swift` | ≈75 | Glow of the selected units, on a layer under the links |
+| `Engine/MapCommand.swift` | ≈125 | `LiteVUE rules / draw / text / update` without a window; the exported guide |
+| `Views/ReviewView.swift` | ≈100 | Marks for what an AI changed and what the person marked, the bar to step through them, short messages |
+| `Engine/LinkRouter.swift` | ≈330 | The way of a line around units, titles and words; settling after a move |
+| `Engine/LinkSpacing.swift` | ≈125 | Arrows at one unit keep a distance |
+| `Engine/HiddenLines.swift`, `Views/HiddenLineView.swift` | ≈100, 35 | Where units lie over a line: the same curve shows through |
+| `Engine/VisibleLinks.swift` | ≈70 | Which links are drawn when boxes are closed, merged as "N links" |
 | `App/main.swift` | ≈505 | AppDelegate, full menu bar, About, Finder open |
 | `Views/ToolbarView.swift` | 454 | Toolbar and hover hints |
 | `Models/LegacyVUEImporter.swift` | 427 | `.vue` XML → DocumentModel |
 | `Views/LinkView.swift` | 407 | Link rendering, label editor, arrow heads |
 | `Models/DocumentModel.swift` | 380 | Data model + Codable + layout constants |
-| `Views/HelpManualView.swift` | 323 | In-app quick manual |
+| `Views/HelpManualView.swift` | 256 | In-app quick manual |
 | `Views/PresentationView.swift` | 234 | Full-screen pathway presentation |
 | `Engine/ArrangeEngine.swift`, `Engine/PathwayEngine.swift` | 162, 153 | Align/distribute; pathway navigation |
 
@@ -90,6 +103,9 @@ the `.vue` format; `LegacyVUEImporter.swift` already encodes it.
 **Add a node/link property** — field + `CodingKeys` + `decodeIfPresent` default in `Models/DocumentModel.swift`;
 view-model setter that records undo; Inspector control; render in `NodeView`/`LinkView`; PDF/PNG in `ExportEngine`;
 a round-trip test (encode → decode → equal) in the suite.
+
+**Change the map language** — edit the rule card and reader in `Engine/MapLanguage.swift`, copy the card into
+`Resources/litevue-map/SKILL.md` (a test compares them), then add a case in `Tests/MapLanguageTests.swift`.
 
 **Add a test domain** — append a `print("\n--- Testing N: …")` block in `VerificationSuite.main()` using `assertTest(cond, "message")`.
 

@@ -25,7 +25,7 @@ migration step. Today there is no migration step and no test that keeps old file
 | PDF (exists: `ExportEngine.renderToPDF`) | Vector picture + selectable, searchable text | No | Medium |
 | PNG (exists, 2×) | Picture only | No | Highest (raster render), largest file |
 | SVG (does not exist yet; new exporter) | Vector picture + text, opens in browsers | No (an importer would be a big job) | Medium + new code to maintain |
-| Markdown outline (exists: `ExportEngine.markdownOutline`) | All text, hierarchy, links, notes | Not yet; could be (see SPECIAL_AI_INTERACTION_AND_LVUE_DESIGN.md) | Lowest |
+| Markdown outline (exists: `ExportEngine.markdownOutline`) | All text, hierarchy, links, notes | Not yet; could be (see 09_MAP_LANGUAGE_AND_AUTO_LAYOUT.md) | Lowest |
 
 Writing three pictures on every save means four files per map, slower saves on big maps, copies that go stale
 when the `.lvue` changes elsewhere, and extra cloud-sync traffic. None of the pictures can bring a map back.

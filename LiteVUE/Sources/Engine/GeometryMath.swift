@@ -365,6 +365,7 @@ public struct GeometryMath {
             let id = bundleLinkIDs[0]
             if var link = document.links[id], link.usesAutomaticCurvature {
                 link.curvatureOffset = 0.0
+                link.way = nil
                 document.links[id] = link
             }
             return
@@ -395,6 +396,7 @@ public struct GeometryMath {
             // so local curvature must be -laneOffset to bow into the same physical lane!
             let isForward = (link.sourceNodeID == canonicalNode1)
             link.curvatureOffset = isForward ? laneOffset : -laneOffset
+            link.way = nil
             document.links[linkID] = link
         }
     }
@@ -417,34 +419,52 @@ public struct GeometryMath {
         return 0.500 + delta
     }
 
-    /// Computes the layout size needed for a link label (accommodating single-line or multi-line text).
+    /// Measured widths of lines of text. The size of a closed box and of the words on a link is asked for on every
+    /// frame and thousands of times while links look for a way; measuring takes far longer than looking up.
+    private final class WidthCache: @unchecked Sendable {
+        private struct Key: Hashable { let text: String, size: CGFloat, isBold: Bool }
+        private var known: [Key: CGFloat] = [:]
+        private let lock = NSLock()
+        func width(_ text: String, size: CGFloat, isBold: Bool, measure: () -> CGFloat) -> CGFloat {
+            let key = Key(text: text, size: size, isBold: isBold)
+            lock.lock(); defer { lock.unlock() }
+            if let width = known[key] { return width }
+            if known.count > 5000 { known.removeAll() }
+            let width = measure()
+            known[key] = width
+            return width
+        }
+    }
+    private static let widths = WidthCache()
+
     /// Width of the widest line of `text` in the bold system font (container titles).
     public static func boldTextLineWidth(_ text: String, fontSize: CGFloat) -> CGFloat {
         let lines = text.components(separatedBy: "\n")
         #if canImport(AppKit)
-        let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
-        return lines.map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) }.max() ?? 0
+        return widths.width(text, size: fontSize, isBold: true) {
+            let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
+            return lines.map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) }.max() ?? 0
+        }
         #else
         return CGFloat(lines.map { $0.count }.max() ?? 0) * fontSize * 0.62
         #endif
     }
 
+    /// Computes the layout size needed for a link label (accommodating single-line or multi-line text).
     public static func linkLabelSize(for label: String, fontSize: CGFloat = 11.0) -> CGSize {
+        // The space around the words shrinks with them
+        let k = fontSize / 11.0
         guard !label.isEmpty else {
-            return CGSize(width: 56.0, height: 26.0)
+            return CGSize(width: 56.0 * k, height: 26.0 * k)
         }
         let lines = label.components(separatedBy: "\n")
         #if canImport(AppKit)
         let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
         let attrs: [NSAttributedString.Key: Any] = [.font: font]
-        var maxLineWidth: CGFloat = 0.0
-        for line in lines {
-            let width = (line as NSString).size(withAttributes: attrs).width
-            if width > maxLineWidth {
-                maxLineWidth = width
-            }
+        let maxLineWidth = widths.width(label, size: fontSize, isBold: false) {
+            lines.map { ($0 as NSString).size(withAttributes: attrs).width }.max() ?? 0
         }
-        let lineHeight = max(font.ascender - font.descender + font.leading, 15.0)
+        let lineHeight = max(font.ascender - font.descender + font.leading, 15.0 * k)
         #else
         var maxLineWidth: CGFloat = 0.0
         for line in lines {
@@ -456,8 +476,8 @@ public struct GeometryMath {
         let lineHeight = fontSize * 1.35
         #endif
         let textHeight = CGFloat(lines.count) * lineHeight
-        let totalWidth = max(maxLineWidth + 32.0, 56.0)
-        let totalHeight = max(textHeight + 12.0, 26.0)
+        let totalWidth = max(maxLineWidth + 32.0 * k, 56.0 * k)
+        let totalHeight = max(textHeight + 12.0 * k, 26.0 * k)
         return CGSize(width: totalWidth, height: totalHeight)
     }
 
@@ -562,6 +582,20 @@ public struct GeometryMath {
     }
 }
 
+// MARK: - Loop Sides
+
+extension LoopSide {
+    /// Left and right: the edge is upright.
+    var isUpright: Bool { self == .left || self == .right }
+    var sign: CGFloat { self == .right || self == .bottom ? 1 : -1 }
+    var outward: CGPoint { point(sign, 0) }
+    func point(_ out: CGFloat, _ along: CGFloat) -> CGPoint { isUpright ? CGPoint(x: out, y: along) : CGPoint(x: along, y: out) }
+    func edge(of rect: CGRect) -> CGFloat {
+        switch self { case .right: return rect.maxX; case .bottom: return rect.maxY; case .left: return rect.minX; case .top: return rect.minY }
+    }
+    func distance(from inner: CGRect, to outer: CGRect) -> CGFloat { sign * (edge(of: outer) - edge(of: inner)) }
+}
+
 // MARK: - Link Geometry (single source of truth)
 
 /// Everything needed to draw, hit-test or export one link. The canvas, the hit-tester and the
@@ -570,72 +604,156 @@ public struct LinkGeometry: Sendable {
     public let bezier: CubicBezier
     public let labelParameter: CGFloat
     public let labelPoint: CGPoint
+    public let labelFontSize: CGFloat
+
+    /// Words on a link follow the smaller of its two units: a little quieter than that unit's text, never above 11, never below 6.
+    public static func labelFontSize(_ source: NodeModel, _ target: NodeModel) -> CGFloat {
+        let size = (min(source.fontSize, target.fontSize) * 0.8 * 2).rounded() / 2
+        return min(max(size, 6), 11)
+    }
+
+    public func labelRect(for label: String) -> CGRect {
+        GeometryMath.linkLabelRect(center: labelPoint, label: label, fontSize: labelFontSize)
+    }
 
     public var start: CGPoint { bezier.p0 }
     public var end: CGPoint { bezier.p3 }
     public var midPoint: CGPoint { bezier.point(at: 0.5) }
 
-    /// True when `inner` sits inside the body (below the header band) of an expanded container.
-    private static func enclosesInsideBody(_ container: NodeModel, _ inner: NodeModel) -> Bool {
-        guard container.isContainer && !container.isCollapsed else { return false }
-        let outer = container.effectiveRect
-        guard outer.contains(inner.center) else { return false }
-        let headerBottomY = outer.minY + ContainmentEngine.headerBandHeight(for: container)
-        return inner.center.y > headerBottomY
+    /// True when the link is drawn as a loop: from a unit to a box it is in (either direction), or to itself.
+    public let isLoop: Bool
+
+    /// The box around the other unit, and that unit; nil when neither is inside the other. The larger one is the box:
+    /// the middles of a box and of a wide unit in it can each lie inside the other.
+    private static func nesting(_ a: NodeModel, _ b: NodeModel) -> (box: NodeModel, unit: NodeModel)? {
+        let ra = a.effectiveRect, rb = b.effectiveRect
+        let (box, unit) = ra.width * ra.height >= rb.width * rb.height ? (a, b) : (b, a)
+        guard box.isContainer && !box.isCollapsed, box.effectiveRect.contains(unit.center),
+              unit.center.y > box.effectiveRect.minY + ContainmentEngine.headerBandHeight(for: box) else { return nil }
+        return (box, unit)
     }
 
-    /// Anchor along the bottom edge of an expanded container's header band. Used when the other
-    /// endpoint of a link is nested inside that container, so the link connects cleanly to the
-    /// container's header instead of shooting past the child to the far outer perimeter.
-    private static func containerHeaderAnchor(for container: NodeModel, alignedTo x: CGFloat) -> CGPoint {
-        let rect = container.effectiveRect
-        let inset = min(18.0, rect.width * 0.25)
-        let clampedX = min(max(x, rect.minX + inset), rect.maxX - inset)
-        let headerBottomY = rect.minY + ContainmentEngine.headerBandHeight(for: container)
-        return CGPoint(x: clampedX, y: headerBottomY)
+    /// A line exactly as it is drawn.
+    public init(_ line: RenderableLink, source: NodeModel, target: NodeModel) {
+        self.init(link: line.link, source: source, target: target, ends: line.ends)
     }
 
-    public init(link: LinkModel, source: NodeModel, target: NodeModel) {
-        let targetEnclosesSource = Self.enclosesInsideBody(target, source)
-        let sourceEnclosesTarget = !targetEnclosesSource && Self.enclosesInsideBody(source, target)
-
-        let chordStart: CGPoint
-        let chordEnd: CGPoint
-        if targetEnclosesSource {
-            chordEnd = Self.containerHeaderAnchor(for: target, alignedTo: source.center.x)
-            chordStart = GeometryMath.linkAnchor(for: source, toward: chordEnd)
-        } else if sourceEnclosesTarget {
-            chordStart = Self.containerHeaderAnchor(for: source, alignedTo: target.center.x)
-            chordEnd = GeometryMath.linkAnchor(for: target, toward: chordStart)
-        } else {
-            chordStart = GeometryMath.linkAnchor(for: source, toward: target.center)
-            chordEnd = GeometryMath.linkAnchor(for: target, toward: source.center)
+    public init(link: LinkModel, source: NodeModel, target: NodeModel, ends: LinkEnds = LinkEnds()) {
+        let isSelf = source.id == target.id, nested = isSelf ? nil : Self.nesting(source, target)
+        labelFontSize = Self.labelFontSize(source, target)
+        if isSelf || nested != nil {
+            let (box, unit) = nested ?? (source, source)
+            let loop = Self.loop(link, box: box, unit: unit, isSelf: isSelf, fromUnit: isSelf || unit.id == source.id)
+            isLoop = true
+            bezier = loop.curve
+            labelParameter = 0.5
+            // The words sit on the turn, outside, so both ends of the line stay visible
+            let words = GeometryMath.linkLabelSize(for: link.label.isEmpty ? "+ Label" : link.label, fontSize: labelFontSize)
+            let half = loop.side.isUpright ? words.width / 2 : words.height / 2
+            labelPoint = bezier.point(at: 0.5) + loop.side.outward * (half - 4 * labelFontSize / 11)
+            return
         }
+        isLoop = false
+        let c = Self.curve(offset: link.curvatureOffset, way: link.way, source: source, target: target, first: link.controlPoint1, second: link.controlPoint2)
 
-        let defaults = CubicBezier.defaultCurvature(from: chordStart, to: chordEnd, curvatureOffset: link.curvatureOffset)
-        let p1 = link.controlPoint1 ?? defaults.p1
-        let p2 = link.controlPoint2 ?? defaults.p2
+        // An end that was moved along the outline takes its part of the curve with it
+        let start = ends.start ?? c.p0, end = ends.end ?? c.p3
+        bezier = CubicBezier(p0: start, p1: c.p1 + (start - c.p0), p2: c.p2 + (end - c.p3), p3: end)
+        labelParameter = link.way != nil ? link.labelPosition
+            : GeometryMath.goldenLabelParameter(curvatureOffset: link.curvatureOffset, basePosition: link.labelPosition)
+        labelPoint = bezier.point(at: labelParameter)
+    }
 
+    /// The curve between two units that are not inside each other. `first` and `second`: control points of old maps.
+    static func curve(offset: CGFloat, way: LinkWay?, source: NodeModel, target: NodeModel, first: CGPoint? = nil, second: CGPoint? = nil) -> CubicBezier {
+        let p1: CGPoint, p2: CGPoint
+        if let way, first == nil, second == nil {
+            let s = source.center, d = target.center - s, n = CGPoint(x: -d.y, y: d.x).normalized
+            p1 = s + d * way.from + n * (offset + way.skew)
+            p2 = s + d * way.to + n * (offset - way.skew)
+        } else {
+            let start = GeometryMath.linkAnchor(for: source, toward: target.center)
+            let end = GeometryMath.linkAnchor(for: target, toward: source.center)
+            let defaults = CubicBezier.defaultCurvature(from: start, to: end, curvatureOffset: offset)
+            p1 = first ?? defaults.p1
+            p2 = second ?? defaults.p2
+            if abs(offset) <= 0.5 && first == nil && second == nil { return CubicBezier(p0: start, p1: p1, p2: p2, p3: end) }
+        }
         // Curved links leave each node toward their own control point, so links in a bundle fan
         // out along the perimeter instead of stacking their ends and arrowheads on one point.
-        let isCurved = abs(link.curvatureOffset) > 0.5 || link.controlPoint1 != nil || link.controlPoint2 != nil
-        let p0: CGPoint
-        let p3: CGPoint
-        if isCurved {
-            p0 = sourceEnclosesTarget
-                ? Self.containerHeaderAnchor(for: source, alignedTo: p1.x)
-                : GeometryMath.linkAnchor(for: source, toward: p1)
-            p3 = targetEnclosesSource
-                ? Self.containerHeaderAnchor(for: target, alignedTo: p2.x)
-                : GeometryMath.linkAnchor(for: target, toward: p2)
-        } else {
-            p0 = chordStart
-            p3 = chordEnd
-        }
+        return CubicBezier(p0: GeometryMath.linkAnchor(for: source, toward: p1), p1: p1, p2: p2, p3: GeometryMath.linkAnchor(for: target, toward: p2))
+    }
 
-        bezier = CubicBezier(p0: p0, p1: p1, p2: p2, p3: p3)
-        labelParameter = GeometryMath.goldenLabelParameter(curvatureOffset: link.curvatureOffset, basePosition: link.labelPosition)
-        labelPoint = bezier.point(at: labelParameter)
+    // MARK: Loops
+
+    /// Out of the unit, through one edge of the box, and back to that edge from outside. One curve, so that screen,
+    /// clicks and export need nothing special.
+    private static func loop(_ link: LinkModel, box: NodeModel, unit: NodeModel, isSelf: Bool, fromUnit: Bool) -> (curve: CubicBezier, side: LoopSide) {
+        let outer = box.effectiveRect, inner = unit.effectiveRect
+        let allowed = sides(for: box)
+        let side = link.loop.map(\.side).flatMap { allowed.contains($0) ? $0 : nil }
+            ?? (isSelf ? .right : allowed.min { $0.distance(from: inner, to: outer) < $1.distance(from: inner, to: outer) }!)
+        let reach = max(link.loop?.reach ?? 24, 14)
+        let length = side.isUpright ? inner.height : inner.width, middle = side.isUpright ? inner.midY : inner.midX
+        let half = length / 2 - min(8, length / 4)
+        let gap = isSelf ? min(28, half * 1.8) : 28
+        var along = link.loop?.along ?? 0
+        if isSelf { along = min(max(along, gap / 2 - half), half - gap / 2) }
+        let turn: CGFloat = along < -gap / 4 ? -1 : 1 // which way round, so that a loop moved up also ends further up
+        let from = min(max(along - turn * gap / 2, -half), half)
+        let to = from + turn * max(turn * 2 * (along - from), 14)
+        let limits = side.isUpright
+            ? (outer.minY + (allowed.contains(.top) ? 8 : ContainmentEngine.headerBandHeight(for: box) + 8), outer.maxY - (isSelf ? 0 : 18))
+            : (outer.minX + (isSelf ? 0 : 18), outer.maxX - (isSelf ? 0 : 18))
+        let end = isSelf || limits.0 > limits.1 ? middle + to : min(max(middle + to, limits.0), limits.1)
+
+        let atUnit = outline(of: unit, side, middle + from), atBox = outline(of: box, side, end)
+        // The curve is at its turn halfway: solve for the control points that put it `reach` outside the edge
+        let out = (8 * (side.edge(of: outer) + side.sign * reach) - atUnit - atBox) / 6
+        let points = [side.point(atUnit, middle + from), side.point(out, middle + from), side.point(out, end), side.point(atBox, end)]
+        let p = fromUnit ? points : points.reversed()
+        return (CubicBezier(p0: p[0], p1: p[1], p2: p[2], p3: p[3]), side)
+    }
+
+    /// Never through the title of an open box.
+    static func sides(for box: NodeModel) -> [LoopSide] {
+        box.isContainer && !box.isCollapsed ? [.right, .bottom, .left] : LoopSide.allCases
+    }
+
+    /// Where the outline of a unit is on this side, at a height (left, right) or a distance across (top, bottom).
+    private static func outline(of node: NodeModel, _ side: LoopSide, _ along: CGFloat) -> CGFloat {
+        let rect = node.effectiveRect, edge = side.edge(of: rect)
+        if node.isContainer {
+            guard !(node.isTextNote && node.shape == .rectangle) else { return edge }
+            let radius = min(18, min(rect.width, rect.height) / 2)
+            let (low, high) = side.isUpright ? (rect.minY, rect.maxY) : (rect.minX, rect.maxX)
+            let into = min(max(low + radius - along, along - high + radius, 0), radius)
+            return edge - side.sign * (radius - (radius * radius - into * into).squareRoot())
+        }
+        if GeometryMath.contains(point: side.point(edge - side.sign * 0.01, along), in: node) { return edge }
+        var inside = side.isUpright ? rect.midX : rect.midY, outside = edge
+        for _ in 0..<14 {
+            let middle = (inside + outside) / 2
+            if GeometryMath.contains(point: side.point(middle, along), in: node) { inside = middle } else { outside = middle }
+        }
+        return inside
+    }
+
+    /// The loop whose turn is at this point: what a person gets who drags the round handle there.
+    /// Nil when a link between these two is not a loop.
+    public static func loop(turningAt point: CGPoint, source: NodeModel, target: NodeModel) -> LinkLoop? {
+        let isSelf = source.id == target.id
+        guard let (box, unit) = isSelf ? (source, source) : nesting(source, target) else { return nil }
+        let outer = box.effectiveRect
+        func outside(_ side: LoopSide) -> CGFloat { side.sign * ((side.isUpright ? point.x : point.y) - side.edge(of: outer)) }
+        let side = sides(for: box).max { outside($0) < outside($1) }!
+        let along = side.isUpright ? point.y - unit.center.y : point.x - unit.center.x
+        return LinkLoop(side: side, reach: max(outside(side), 14), along: along)
+    }
+
+    /// True when dragging the round handle makes or moves a loop.
+    public static func canLoop(_ source: NodeModel, _ target: NodeModel) -> Bool {
+        source.id == target.id || nesting(source, target) != nil
     }
 
     /// Where the curvature handle sits. Normally the curve midpoint, but a straight link's label
@@ -643,10 +761,11 @@ public struct LinkGeometry: Sendable {
     public func curvatureHandlePoint(displayLabel: String) -> CGPoint {
         let handleRadius: CGFloat = 13.0
         let mid = midPoint
-        let labelRect = GeometryMath.linkLabelRect(center: labelPoint, label: displayLabel)
+        let labelRect = labelRect(for: displayLabel)
         guard labelRect.insetBy(dx: -handleRadius, dy: -handleRadius).contains(mid) else { return mid }
 
-        let normal = bezier.normal(at: 0.5)
+        // On a loop it goes beyond the words, away from the unit
+        let normal = isLoop ? (mid - labelPoint).normalized : bezier.normal(at: 0.5)
         let halfExtent = abs(normal.x) * labelRect.width / 2.0 + abs(normal.y) * labelRect.height / 2.0
         return labelPoint - normal * (halfExtent + handleRadius + 2.0)
     }

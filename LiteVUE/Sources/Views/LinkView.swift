@@ -2,7 +2,13 @@ import SwiftUI
 import AppKit
 
 public struct LinkView: View {
+    /// The canvas draws a selected link in two parts: its line behind the units, its words and handles above them,
+    /// so that a unit over the middle of the line cannot take the clicks.
+    public enum Part: Sendable { case all, line, controls }
+
     public let link: LinkModel
+    public let ends: LinkEnds
+    public let part: Part
     public let sourceNode: NodeModel?
     public let targetNode: NodeModel?
     public let isSelected: Bool
@@ -13,6 +19,8 @@ public struct LinkView: View {
     public let onCancelEdit: () -> Void
     public let onLabelChange: (String) -> Void
     public let onCurvatureChanged: (CGFloat) -> Void
+    /// The new place of the turn of a loop, in canvas points
+    public let onLoopMoved: (CGPoint) -> Void
     public let onCurvatureDragStart: () -> Void
     public let onCurvatureDragEnd: () -> Void
     public let onStraighten: () -> Void
@@ -20,13 +28,17 @@ public struct LinkView: View {
     public let onChangeArrowState: (LinkArrowState) -> Void
     public let onChangeColor: (String) -> Void
     public let onChangeWidth: (CGFloat) -> Void
+    public let onToggleMark: () -> Void
     public let onDelete: () -> Void
 
     @State private var isHandleHovered: Bool = false
     @State private var dragStartCurvature: CGFloat? = nil
+    @State private var dragStartTurn: CGPoint?
 
     public init(
         link: LinkModel,
+        ends: LinkEnds = LinkEnds(),
+        part: Part = .all,
         sourceNode: NodeModel?,
         targetNode: NodeModel?,
         isSelected: Bool,
@@ -37,6 +49,7 @@ public struct LinkView: View {
         onCancelEdit: @escaping () -> Void = {},
         onLabelChange: @escaping (String) -> Void = { _ in },
         onCurvatureChanged: @escaping (CGFloat) -> Void = { _ in },
+        onLoopMoved: @escaping (CGPoint) -> Void = { _ in },
         onCurvatureDragStart: @escaping () -> Void = {},
         onCurvatureDragEnd: @escaping () -> Void = {},
         onStraighten: @escaping () -> Void = {},
@@ -44,9 +57,12 @@ public struct LinkView: View {
         onChangeArrowState: @escaping (LinkArrowState) -> Void = { _ in },
         onChangeColor: @escaping (String) -> Void = { _ in },
         onChangeWidth: @escaping (CGFloat) -> Void = { _ in },
+        onToggleMark: @escaping () -> Void = {},
         onDelete: @escaping () -> Void = {}
     ) {
         self.link = link
+        self.ends = ends
+        self.part = part
         self.sourceNode = sourceNode
         self.targetNode = targetNode
         self.isSelected = isSelected
@@ -57,6 +73,7 @@ public struct LinkView: View {
         self.onCancelEdit = onCancelEdit
         self.onLabelChange = onLabelChange
         self.onCurvatureChanged = onCurvatureChanged
+        self.onLoopMoved = onLoopMoved
         self.onCurvatureDragStart = onCurvatureDragStart
         self.onCurvatureDragEnd = onCurvatureDragEnd
         self.onStraighten = onStraighten
@@ -64,6 +81,7 @@ public struct LinkView: View {
         self.onChangeArrowState = onChangeArrowState
         self.onChangeColor = onChangeColor
         self.onChangeWidth = onChangeWidth
+        self.onToggleMark = onToggleMark
         self.onDelete = onDelete
     }
 
@@ -74,7 +92,7 @@ public struct LinkView: View {
 
         // Geometry is computed in canvas units, then drawn at the zoomed size (sharp at every zoom)
         let z = zoomScale
-        let geometry = LinkGeometry(link: link, source: source, target: target)
+        let geometry = LinkGeometry(link: link, source: source, target: target, ends: ends)
         let bezier = geometry.bezier
         let p0 = bezier.p0 * z
         let p1 = bezier.p1 * z
@@ -85,11 +103,13 @@ public struct LinkView: View {
         let lineWidth = ((isSelected || isHovered) ? max(link.strokeWidth, 2.5) : link.strokeWidth) * z
 
         let labelPos = geometry.labelPoint * z
+        let labelFont = geometry.labelFontSize, k = labelFont / 11 // words follow the smaller unit; their pill shrinks along
         let handlePoint = geometry.curvatureHandlePoint(displayLabel: link.label.isEmpty ? "+ Label" : link.label) * z
         let cyclerPoint = geometry.arrowCyclerPoint * z
 
         return AnyView(
             ZStack(alignment: .topLeading) {
+                if part != .controls {
                 // 1. Selection Glow Halo when selected
                 if isSelected {
                     Path { path in
@@ -121,6 +141,9 @@ public struct LinkView: View {
                         .allowsHitTesting(false)
                 }
 
+                }
+
+                if part != .line {
                 // 4b. Direction cycler handle if selected
                 if isSelected {
                     Circle()
@@ -142,19 +165,20 @@ public struct LinkView: View {
                             if isEditing {
                                 LinkLabelEditor(
                                     initialText: link.label,
+                                    fontSize: labelFont,
                                     zoom: z,
                                     onCommit: onLabelChange,
                                     onCancel: onCancelEdit
                                 )
                             } else if !link.label.isEmpty {
-                                let size = GeometryMath.linkLabelSize(for: link.label, fontSize: 11.0)
-                                let cornerRadius = min(size.height / 2.0, 14.0) * z
+                                let size = GeometryMath.linkLabelSize(for: link.label, fontSize: labelFont)
+                                let cornerRadius = min(size.height / 2.0, 14.0 * k) * z
                                 Text(link.label)
-                                    .font(.system(size: 11 * z, weight: .semibold))
+                                    .zoomed(labelFont, .semibold, z, for: link.label)
                                     .foregroundColor(Color.primary)
                                     .multilineTextAlignment(.center)
-                                    .padding(.horizontal, 12 * z)
-                                    .padding(.vertical, 5 * z)
+                                    .padding(.horizontal, 12 * k * z)
+                                    .padding(.vertical, 5 * k * z)
                                     .fixedSize()
                                     .background(
                                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -172,10 +196,10 @@ public struct LinkView: View {
                             } else if isSelected || isHovered {
                                 // Quick add label button when selected or hovered
                                 Text("+ Label")
-                                    .font(.system(size: 10 * z, weight: .medium, design: .rounded))
+                                    .font(.system(size: 10 * k * z, weight: .medium, design: .rounded))
                                     .foregroundColor(Color.blue)
-                                    .padding(.horizontal, 8 * z)
-                                    .padding(.vertical, 3 * z)
+                                    .padding(.horizontal, 8 * k * z)
+                                    .padding(.vertical, 3 * k * z)
                                     .fixedSize()
                                     .background(
                                         Capsule()
@@ -218,7 +242,14 @@ public struct LinkView: View {
                             .onChanged { val in
                                 if dragStartCurvature == nil {
                                     dragStartCurvature = link.curvatureOffset
+                                    dragStartTurn = geometry.midPoint
                                     onCurvatureDragStart()
+                                }
+                                if LinkGeometry.canLoop(source, target) {
+                                    // A loop follows the pointer, on every side of the box
+                                    let start = dragStartTurn ?? geometry.midPoint
+                                    onLoopMoved(CGPoint(x: start.x + val.translation.width / zoomScale, y: start.y + val.translation.height / zoomScale))
+                                    return
                                 }
                                 let start = dragStartCurvature ?? 0.0
                                 // The center line, not the anchors: anchors slide as the curve changes
@@ -233,6 +264,7 @@ public struct LinkView: View {
                             }
                             .onEnded { _ in
                                 dragStartCurvature = nil
+                                dragStartTurn = nil
                                 onCurvatureDragEnd()
                             }
                     )
@@ -242,6 +274,7 @@ public struct LinkView: View {
                         }
                     )
                     .offset(x: handlePoint.x - 13, y: handlePoint.y - 13)
+                }
                 }
             }
         )
@@ -277,7 +310,11 @@ public struct LinkView: View {
                 Button {
                     onStraighten()
                 } label: {
-                    Label("Straighten Curve", systemImage: "line.diagonal")
+                    if let sourceNode, let targetNode, LinkGeometry.canLoop(sourceNode, targetNode) {
+                        Label("Reset Loop", systemImage: "arrow.uturn.backward")
+                    } else {
+                        Label("Straighten Curve", systemImage: "line.diagonal")
+                    }
                 }
 
                 Menu {
@@ -300,6 +337,12 @@ public struct LinkView: View {
                     Label("Thickness", systemImage: "lineweight")
                 }
 
+                Button {
+                    onToggleMark()
+                } label: {
+                    Label(link.mark == nil ? "Mark (M)" : "Remove Mark (M)", systemImage: "bookmark")
+                }
+
                 Divider()
 
                 Button(role: .destructive) {
@@ -315,6 +358,7 @@ public struct LinkView: View {
 struct LinkLabelEditor: View {
     @State private var text: String
     @State private var isCancelled: Bool = false
+    let fontSize: CGFloat
     let zoom: CGFloat
     let onCommit: (String) -> Void
     let onCancel: () -> Void
@@ -322,33 +366,35 @@ struct LinkLabelEditor: View {
 
     init(
         initialText: String,
+        fontSize: CGFloat = 11,
         zoom: CGFloat = 1,
         onCommit: @escaping (String) -> Void,
         onCancel: @escaping () -> Void
     ) {
         self._text = State(initialValue: initialText)
+        self.fontSize = fontSize
         self.zoom = zoom
         self.onCommit = onCommit
         self.onCancel = onCancel
     }
 
     private var dynamicSize: CGSize {
-        GeometryMath.linkLabelSize(for: text.isEmpty ? "Relation..." : text, fontSize: 11.0)
+        GeometryMath.linkLabelSize(for: text.isEmpty ? "Relation..." : text, fontSize: fontSize)
     }
 
     var body: some View {
         let size = dynamicSize
-        let cornerRadius = min(size.height / 2.0, 14.0) * zoom
+        let k = fontSize / 11, cornerRadius = min(size.height / 2.0, 14.0 * k) * zoom
 
         TextField("Relation...", text: $text, axis: .vertical)
-            .font(.system(size: 11 * zoom, weight: .semibold))
+            .font(.system(size: fontSize * zoom, weight: .semibold))
             .foregroundColor(Color.primary)
             .multilineTextAlignment(.center)
             .textFieldStyle(.plain)
             .lineLimit(1...8)
             .focused($isFocused)
-            .padding(.horizontal, 12 * zoom)
-            .padding(.vertical, 5 * zoom)
+            .padding(.horizontal, 12 * k * zoom)
+            .padding(.vertical, 5 * k * zoom)
             .frame(width: size.width * zoom, height: size.height * zoom)
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)

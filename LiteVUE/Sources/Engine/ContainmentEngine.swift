@@ -57,9 +57,14 @@ public struct ContainmentEngine {
         if container.isTextNote && container.shape == .rectangle {
             return min(textNoteHeaderDividerY(for: container), max(28.0, container.height - 24.0))
         }
-        let lines = container.label.components(separatedBy: "\n")
-        let calcH = max(LayoutConstants.containerHeaderHeight, CGFloat(lines.count) * (container.fontSize * 1.35) + 16.0)
-        return min(calcH, max(24.0, container.height - 20.0))
+        return min(conceptHeaderHeight(for: container), max(LayoutConstants.containerHeaderHeight, container.height - 20.0))
+    }
+
+    /// Title band of a concept container: the title's lines plus 4 pt above and below, centered in the band.
+    /// The only formula for it: hit-testing, drawing, export, resizing and layout all come here.
+    public static func conceptHeaderHeight(for container: NodeModel, minimum: CGFloat = LayoutConstants.containerHeaderHeight) -> CGFloat {
+        let lines = CGFloat(container.label.components(separatedBy: "\n").count)
+        return max(minimum, ceil(lines * container.fontSize * 1.25) + 8.0)
     }
 
     /// Computes the effective top header / note content height for a container.
@@ -72,8 +77,7 @@ public struct ContainmentEngine {
             let dividerY = textNoteHeaderDividerY(for: container)
             return max(baseHeaderHeight, ceil(dividerY) + 1.0)
         } else {
-            let lines = container.label.components(separatedBy: "\n")
-            return max(baseHeaderHeight, CGFloat(lines.count) * (container.fontSize * 1.35) + 16.0)
+            return conceptHeaderHeight(for: container, minimum: baseHeaderHeight)
         }
     }
 
@@ -225,8 +229,8 @@ public struct ContainmentEngine {
             guard let child = document.nodes[childID] else { continue }
             minX = min(minX, child.x)
             minY = min(minY, child.y)
-            maxX = max(maxX, child.x + child.width)
-            maxY = max(maxY, child.y + child.height)
+            maxX = max(maxX, child.effectiveRect.maxX)
+            maxY = max(maxY, child.effectiveRect.maxY)
         }
 
         guard minX < maxX && minY < maxY else { return }
@@ -337,8 +341,8 @@ public struct ContainmentEngine {
             guard let child = document.nodes[childID] else { continue }
             minX = min(minX, child.x)
             minY = min(minY, child.y)
-            maxX = max(maxX, child.x + child.width)
-            maxY = max(maxY, child.y + child.height)
+            maxX = max(maxX, child.effectiveRect.maxX)
+            maxY = max(maxY, child.effectiveRect.maxY)
         }
 
         guard minX < maxX && minY < maxY else { return }
@@ -441,12 +445,48 @@ public struct ContainmentEngine {
         in document: inout DocumentModel
     ) {
         guard var container = document.nodes[containerID], container.isContainer else { return }
+        let before = document
+        // The box and the boxes around it, with the room each takes now
+        var grown: [(UUID, CGRect)] = [], next: UUID? = containerID
+        while let id = next, let node = document.nodes[id], grown.count < 64 { grown.append((id, node.effectiveRect)); next = node.parentID }
         container.isCollapsed.toggle()
         document.nodes[containerID] = container
 
         if !container.isCollapsed {
             refitContainerBounds(containerID: containerID, in: &document)
+            for (id, before) in grown {
+                makeRoom(for: id, grownFrom: before, in: &document)
+                if let parent = document.nodes[id]?.parentID { refitContainerBounds(containerID: parent, in: &document) }
+            }
         }
+        // Closing changes no line, so that closing and opening a box leaves the map as it was.
+        guard !container.isCollapsed else { return }
+        // Links of what is inside now end somewhere else, across changed ground: those that need it find a clear way
+        let inside = allDescendantIDs(of: containerID, in: document)
+        LinkRouter.settle(Set(document.linkOrder.filter { document.links[$0].map { inside.contains($0.sourceNodeID) || inside.contains($0.targetNodeID) } ?? false }), in: &document)
+        LinkRouter.settle(since: before, in: &document)
+    }
+
+    /// Moves neighbours out of the way of a unit that grew to the right or downwards, and only if it now covers one.
+    /// Everything that began right of the old rect moves right by the growth, everything that began below it moves
+    /// down: the arrangement keeps its order, and units that did not overlap before cannot overlap afterwards.
+    /// Returns whether anything moved.
+    @discardableResult
+    public static func makeRoom(for id: UUID, grownFrom old: CGRect, in document: inout DocumentModel) -> Bool {
+        guard let node = document.nodes[id] else { return false }
+        let new = node.effectiveRect, right = max(0, new.maxX - old.maxX), down = max(0, new.maxY - old.maxY)
+        let siblings = document.nodeOrder.filter { $0 != id && document.nodes[$0]?.parentID == node.parentID }
+        let covers = siblings.contains { sibling in
+            let rect = document.nodes[sibling]!.effectiveRect
+            return rect.intersects(new) && !rect.intersects(old)
+        }
+        guard covers else { return false }
+        for sibling in siblings {
+            let rect = document.nodes[sibling]!.effectiveRect
+            let delta = CGPoint(x: rect.minX >= old.maxX ? right : 0, y: rect.minY >= old.maxY ? down : 0)
+            if delta != .zero { translateHierarchy(rootID: sibling, delta: delta, in: &document) }
+        }
+        return true
     }
 
     /// Checks if a node is an ancestor of another node
@@ -716,8 +756,8 @@ extension ContainmentEngine {
         guard !(container.isTextNote && container.shape == .rectangle) else { return 0 }
         let titleWidth = GeometryMath.boldTextLineWidth(container.label, fontSize: container.fontSize)
         let digits = CGFloat(String(max(container.childIDs.count, 1)).count)
-        // 10 pad + 14 icon + 8 gap + title + 16 gap/spacer + (10 + 6/digit) badge + 8 gap + 16 button + 10 pad
-        return ceil(titleWidth + 92.0 + 6.0 * digits)
+        // 10 pad + 14 icon + 8 gap + title + 24 gap/spacer/gap + (10 + 6/digit) badge + 8 gap + 18 button + 10 pad + 2 rounding
+        return ceil(titleWidth + 104.0 + 6.0 * digits)
     }
 
     /// True when every dragged subtree fits under `containerID` without exceeding the depth limit.

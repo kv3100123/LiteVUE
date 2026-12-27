@@ -35,55 +35,16 @@ public struct CanvasView: View {
                         renderNodeView(for: node)
                     }
 
+                    // Under the links, so arrow tips at a selected unit stay visible
+                    ForEach((viewModel.cachedExpandedContainers + viewModel.cachedLeafAndCollapsedNodes).filter { viewModel.selectedNodeIDs.contains($0.id) }) { node in
+                        SelectionGlowView(node: node, crowding: viewModel.selectionCrowding[node.id] ?? 0, zoom: viewModel.zoomScale)
+                    }
+
+                    ReviewMarksView(viewModel: viewModel, links: true)
+
                     // Layer 2: Links Layer (Rendered on top of container backgrounds so lines & labels are 100% visible and accessible)
                     ForEach(viewModel.cachedVisibleLinks) { item in
-                        LinkView(
-                            link: item.link,
-                            sourceNode: viewModel.document.nodes[item.sourceID],
-                            targetNode: viewModel.document.nodes[item.targetID],
-                            isSelected: viewModel.selectedLinkIDs.contains(item.id),
-                            isEditing: viewModel.editingLinkID == item.id,
-                            isHovered: viewModel.hoveredLinkID == item.id,
-                            zoomScale: viewModel.zoomScale,
-                            onStartEdit: {
-                                viewModel.selectLink(item.id, exclusive: true)
-                                viewModel.editingLinkID = item.id
-                            },
-                            onCancelEdit: {
-                                viewModel.cancelEditing()
-                            },
-                            onLabelChange: { newLabel in
-                                viewModel.updateLinkLabel(id: item.id, newLabel: newLabel)
-                            },
-                            onCurvatureChanged: { newOffset in
-                                viewModel.updateLinkCurvature(id: item.id, offset: newOffset)
-                            },
-                            onCurvatureDragStart: {
-                                viewModel.beginInteraction()
-                            },
-                            onCurvatureDragEnd: {
-                                viewModel.commitInteraction()
-                            },
-                            onStraighten: {
-                                viewModel.straightenLink(id: item.id)
-                            },
-                            onCycleArrow: {
-                                viewModel.cycleArrowState(for: item.id)
-                            },
-                            onChangeArrowState: { state in
-                                viewModel.updateLinkArrowState(id: item.id, arrowState: state)
-                            },
-                            onChangeColor: { hex in
-                                viewModel.updateLinkColor(id: item.id, strokeColorHex: hex)
-                            },
-                            onChangeWidth: { width in
-                                viewModel.updateLinkWidth(id: item.id, strokeWidth: width)
-                            },
-                            onDelete: {
-                                viewModel.selectLink(item.id, exclusive: true)
-                                viewModel.deleteSelected()
-                            }
-                        )
+                        linkView(item, part: hasControls(item) ? .line : .all)
                         .opacity((viewModel.isDraggingNodes && (viewModel.activeDraggedNodeIDs.contains(item.sourceID) || viewModel.activeDraggedNodeIDs.contains(item.targetID))) ? 0.65 : 1.0)
                         .animation(.easeInOut(duration: 0.15), value: viewModel.isDraggingNodes)
                     }
@@ -118,6 +79,21 @@ public struct CanvasView: View {
                     // Layer 3: Leaf Nodes & Collapsed Containers (Rendered on top of links)
                     ForEach(viewModel.cachedLeafAndCollapsedNodes) { node in
                         renderNodeView(for: node)
+                    }
+
+                    // Where a unit lies over a line, the line shows through
+                    ForEach(viewModel.cachedVisibleLinks.filter { !$0.hidden.isEmpty }) { item in
+                        if let source = viewModel.document.nodes[item.sourceID], let target = viewModel.document.nodes[item.targetID] {
+                            HiddenLineView(line: item, source: source, target: target, isSelected: viewModel.selectedLinkIDs.contains(item.id), zoom: viewModel.zoomScale)
+                        }
+                    }
+
+                    // What somebody else changed (only while it is being reviewed), and what the person marked
+                    ReviewMarksView(viewModel: viewModel, links: false)
+
+                    // Words and handles of selected links: a unit over the middle of a line must not take their clicks
+                    ForEach(viewModel.cachedVisibleLinks.filter(hasControls)) { item in
+                        linkView(item, part: .controls)
                     }
 
                     // Layer 4: Resize handles of the selected nodes, above every node and link. No node's
@@ -161,7 +137,7 @@ public struct CanvasView: View {
                         let canvasH = Int(round(rect.height / viewModel.zoomScale))
 
                         RoundedRectangle(cornerRadius: isText ? 6 : 14)
-                            .fill(Color(hex: isText ? "#FEF08A" : "#D5E3F8").opacity(0.35))
+                            .fill(Color(hex: isText ? LookTable.current.noteFill : LookTable.current.unitFill).opacity(0.35))
                             .overlay(
                                 RoundedRectangle(cornerRadius: isText ? 6 : 14)
                                     .stroke(Color.blue, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
@@ -265,6 +241,70 @@ public struct CanvasView: View {
         }
     }
 
+    // MARK: - Link Rendering
+
+    /// Selected links and the one being edited show words and handles above the units
+    private func hasControls(_ item: RenderableLink) -> Bool {
+        viewModel.selectedLinkIDs.contains(item.id) || viewModel.editingLinkID == item.id
+    }
+
+    private func linkView(_ item: RenderableLink, part: LinkView.Part) -> some View {
+        LinkView(
+            link: item.link,
+            ends: item.ends,
+            part: part,
+            sourceNode: viewModel.document.nodes[item.sourceID],
+            targetNode: viewModel.document.nodes[item.targetID],
+            isSelected: viewModel.selectedLinkIDs.contains(item.id),
+            isEditing: viewModel.editingLinkID == item.id,
+            isHovered: viewModel.hoveredLinkID == item.id,
+            zoomScale: viewModel.zoomScale,
+            onStartEdit: {
+                viewModel.selectLink(item.id, exclusive: true)
+                viewModel.editingLinkID = item.id
+            },
+            onCancelEdit: {
+                viewModel.cancelEditing()
+            },
+            onLabelChange: { newLabel in
+                viewModel.updateLinkLabel(id: item.id, newLabel: newLabel)
+            },
+            onCurvatureChanged: { newOffset in
+                viewModel.updateLinkCurvature(id: item.id, offset: newOffset)
+            },
+            onLoopMoved: { viewModel.moveLinkLoop(id: item.id, turningAt: $0) },
+            onCurvatureDragStart: {
+                viewModel.beginInteraction()
+            },
+            onCurvatureDragEnd: {
+                viewModel.commitInteraction()
+            },
+            onStraighten: {
+                viewModel.straightenLink(id: item.id)
+            },
+            onCycleArrow: {
+                viewModel.cycleArrowState(for: item.id)
+            },
+            onChangeArrowState: { state in
+                viewModel.updateLinkArrowState(id: item.id, arrowState: state)
+            },
+            onChangeColor: { hex in
+                viewModel.updateLinkColor(id: item.id, strokeColorHex: hex)
+            },
+            onChangeWidth: { width in
+                viewModel.updateLinkWidth(id: item.id, strokeWidth: width)
+            },
+            onToggleMark: {
+                viewModel.selectLink(item.id, exclusive: true)
+                viewModel.toggleMark()
+            },
+            onDelete: {
+                viewModel.selectLink(item.id, exclusive: true)
+                viewModel.deleteSelected()
+            }
+        )
+    }
+
     // MARK: - Node Rendering
 
     @ViewBuilder
@@ -280,6 +320,7 @@ public struct CanvasView: View {
             isLinkToolActive: viewModel.activeTool == .curvedLink,
             isPanToolActive: viewModel.activeTool == .pan,
             isConnectionCandidate: viewModel.hoveredTargetNodeID == node.id,
+            isLinkEnd: viewModel.selectedLinkEnds.contains(node.id),
             pathwayStep: viewModel.cachedPathwaySteps[node.id],
             zoomScale: viewModel.zoomScale,
             onSelect: { isShift in
@@ -407,6 +448,12 @@ public struct CanvasView: View {
                 }
                 viewModel.togglePathwayForSelection()
             },
+            onToggleMark: {
+                if !viewModel.selectedNodeIDs.contains(node.id) {
+                    viewModel.selectNode(node.id, exclusive: true)
+                }
+                viewModel.toggleMark()
+            },
             onDelete: {
                 if !viewModel.selectedNodeIDs.contains(node.id) {
                     viewModel.selectNode(node.id, exclusive: true)
@@ -459,8 +506,8 @@ public struct CanvasView: View {
         let canvasPt = viewModel.screenToCanvas(point: location)
 
         // If currently drawing a link, single tap completes the link or creates a connected node
-        if let sourceID = viewModel.connectingSourceID {
-            if let targetID = viewModel.topmostNode(at: canvasPt, excluding: [sourceID]) {
+        if viewModel.connectingSourceID != nil {
+            if let targetID = viewModel.connectionTarget(at: canvasPt) {
                 viewModel.finishConnecting(to: targetID)
             } else if viewModel.activeTool == .curvedLink {
                 viewModel.finishConnectingToNewNode(at: canvasPt)
@@ -496,7 +543,7 @@ public struct CanvasView: View {
 
         switch viewModel.activeTool {
         case .node:
-            let newID = viewModel.addNode(at: canvasPt, label: "Concept", fillColor: "#D5E3F8")
+            let newID = viewModel.addNode(at: canvasPt, label: "Concept")
             viewModel.activeTool = .select
             viewModel.editingNodeID = newID
         case .text:
@@ -556,7 +603,7 @@ public struct CanvasView: View {
         if isOption {
             newID = viewModel.addSquare(at: canvasPt, label: "Concept", side: 80)
         } else {
-            newID = viewModel.addNode(at: canvasPt, label: "Concept", fillColor: "#D5E3F8")
+            newID = viewModel.addNode(at: canvasPt, label: "Concept")
         }
         viewModel.editingNodeID = newID
     }
@@ -632,7 +679,7 @@ public struct CanvasView: View {
                             at: CGPoint(x: canvasRect.minX + finalW / 2.0, y: canvasRect.minY + finalH / 2.0),
                             label: "Concept",
                             shape: .roundedRect,
-                            fillColor: "#D5E3F8",
+                            fillColor: LookTable.current.unitFill,
                             width: max(finalW, 40),
                             height: max(finalH, 24)
                         )
@@ -673,7 +720,7 @@ public struct CanvasView: View {
 
     private func handleLinkFinish(screenPt: CGPoint, sourceID: UUID) {
         let canvasPt = viewModel.screenToCanvas(point: screenPt)
-        let targetID = viewModel.topmostNode(at: canvasPt, excluding: [sourceID])
+        let targetID = viewModel.connectionTarget(at: canvasPt)
         if let targetID = targetID {
             viewModel.finishConnecting(to: targetID)
         } else {

@@ -262,7 +262,7 @@ public struct ToolbarView: View {
                     if viewModel.canZoomOut {
                         viewModel.setHoverHint(title: "Zoom Out", shortcut: "⌘-", detail: "Zoom out canvas viewport.", owner: "toolbar.zoomOut")
                     } else {
-                        viewModel.setHoverHint(title: "Zoom Out (Disabled)", detail: "Zoom out is disabled because the concept map occupies less than 25% of the canvas at 100% zoom.", owner: "toolbar.zoomOut")
+                        viewModel.setHoverHint(title: "Smallest Zoom", detail: viewModel.zoomOutLimitReason, owner: "toolbar.zoomOut")
                     }
                 } else {
                     viewModel.clearHoverHint(owner: "toolbar.zoomOut")

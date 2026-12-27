@@ -61,7 +61,9 @@ Provides high-precision mouse tracking, multi-element selection, inline multilin
 * **Zoom Control & Viewport-Centered Scaling**:
   * **Shortcuts & Gestures**: `⌘+` / `⌘=` (Zoom In), `⌘-` (Zoom Out), `⌘0` (Reset 100%), `⌘9` (Zoom to Fit), Command + Scroll Wheel, and Trackpad Pinch-to-Zoom.
   * **Center & Cursor Anchoring**: Smoothly scales invariant around the mouse cursor position (or viewport midpoint) by calculating $P'_{\text{pan}} = A - C_{\text{canvas}} \times s_{\text{new}}$, completely preventing spatial drift.
-  * **Dynamic Area Bounds**: If concept map occupies $< 25\%$ of viewport area at 100%, zoom out is disabled (locked at 100%). For larger maps, zoom out is permitted down to $25\%$ rendered map area coverage. Deleting nodes automatically clamps and re-centers the zoom if the boundary shrinks.
+  * **Smallest zoom**: zooming out stops at whichever comes first: the smallest text would become invisible (below 3 pt on the screen), or the whole map would cover less than a quarter of the screen (formula: spec 01 §2.4). Deleting units that leave a small map brings it back to a visible size.
+  * **The limit speaks**: zooming past it, by any key, button or gesture, shows which of the two it is ("Any smaller, and the smallest text is invisible. ⌘1 shows the whole map." or "The whole map fits and fills a quarter of the screen or less."). The message goes away by itself. The same holds for the largest zoom, 400 %.
+  * **Text keeps its proportions**: the system font spaces small sizes wider. `Text.zoomed` corrects this, so titles and line breaks are the same at every zoom.
 
 ---
 
@@ -169,6 +171,4 @@ Provides high-precision mouse tracking, multi-element selection, inline multilin
   - `contentBoundingBox()` inspects all active canvas nodes (accounting for collapsed container heights and omitting collapsed hidden children).
   - `zoomToFit` computes required scale `fitScale = min(vp.width / (mapW + 80), vp.height / (mapH + 80))` and sets `targetScale = max(0.05, min(2.0, fitScale))`, with zero arbitrary minimum-scale floor clamping.
   - Centers the canvas bounding box mid-point exactly in the visible viewport.
-* **Dynamic Zoom-Out Floor (`minimumZoomScale`)**:
-  - If map bounds exceed viewport dimensions (`mapW + 80 > vpW || mapH + 80 > vpH`), zooming out is always permitted down to `fitScale` (clamped to 0.05), even if the total node area ratio is small ($< 25\%$).
-  - Prevents the canvas from being locked at 100% zoom when nodes are placed far apart across wide or tall diagrams.
+* **Below the smallest zoom**: Fit to Screen may go below the limit for zooming out by hand, so a large map can always be seen whole.

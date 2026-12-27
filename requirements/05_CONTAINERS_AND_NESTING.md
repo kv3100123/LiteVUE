@@ -11,7 +11,7 @@ Implements arbitrary-depth hierarchical concept containment, dynamic auto-envelo
 * **Tufts VUE Parity Principle**: Every concept node has innate container capabilities; there is no rigid barrier between a "node" and a "container".
 * **Progressive Margin Reduction**:
   * Container padding reduced to a sleek **12.0 pt** (`LayoutConstants.containerPadding = 12.0`).
-  * Container header height standardized to a compact **28.0 pt** (`LayoutConstants.containerHeaderHeight = 28.0`).
+  * Container title band: `max(22, lines × font × 1.25 + 8)` pt, one formula (`ContainmentEngine.conceptHeaderHeight`) for canvas, layout and export. A 14 pt title takes **26 pt** (was 35 before 2026-12-25).
   * Auto-layout grid spacing reduced to **13.0 pt**.
   * Concept node inner horizontal padding: **6.0 pt**; text note padding: **8.0 pt**.
 * **Container Content Squeeze Protection**:
@@ -67,9 +67,9 @@ Implements arbitrary-depth hierarchical concept containment, dynamic auto-envelo
   * Triggerable via Inspector button `Auto-Layout Children (⇧A)`, Edit menu (`⇧⌘L`), or right-click Context Menu.
 * **Sub-Graph Collapse & Expansion**:
   * Click `[-]` button on container header.
-  * Container collapses into a compact 48pt summary card displaying compact item count badge (e.g., `*1`, `*4`).
+  * Container collapses into a compact summary bar, as wide as its title, with the item count. Its open width is remembered.
   * Enclosed children are hidden from canvas; external links dynamically re-route to container outer boundary.
-  * Click `[+]` to restore children and expand container.
+  * Click `[+]` to restore children and expand container. If it would cover a neighbour, siblings to the right and below move aside by the growth, in their order; otherwise nothing moves (`ContainmentEngine.makeRoom`).
 
 ---
 

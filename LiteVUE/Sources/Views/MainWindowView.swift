@@ -9,6 +9,18 @@ private enum MapFileTypes {
     static let openable: [UTType] = native + legacy
 }
 
+/// When a file was last written and how large it is: enough to notice a change without reading it.
+private struct FileStamp: Equatable {
+    let date: Date
+    let size: Int
+    init?(_ url: URL?) {
+        guard let url, let facts = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let date = facts[.modificationDate] as? Date, let size = facts[.size] as? Int else { return nil }
+        self.date = date
+        self.size = size
+    }
+}
+
 public struct MainWindowView: View {
     @StateObject private var viewModel = CanvasViewModel()
     @State private var isPresenting: Bool = false
@@ -17,7 +29,11 @@ public struct MainWindowView: View {
     @State private var findResult: Int? = nil
     @FocusState private var isFindFocused: Bool
     @State private var isShowingHelp: Bool = false
-    @State private var currentFileURL: URL?
+    @State private var currentFileURL: URL? {
+        didSet { fileStamp = FileStamp(currentFileURL) }
+    }
+    /// The open file as LiteVUE last read or wrote it, to notice when another program (an AI, a sync) changed it.
+    @State private var fileStamp: FileStamp?
     @State private var eventMonitor: Any?
     @State private var keyUpMonitor: Any?
     @State private var scrollMonitor: Any?
@@ -69,8 +85,9 @@ public struct MainWindowView: View {
                     }
 
                     // Floating Bottom Status Pill
-                    VStack {
+                    VStack(spacing: 8) {
                         Spacer()
+                        ReviewBar(viewModel: viewModel)
                         bottomStatusPill
                             .padding(.bottom, 14)
                     }
@@ -259,6 +276,7 @@ public struct MainWindowView: View {
             )
         )
         .onReceive(NotificationCenter.default.publisher(for: .liteVUEFind)) { _ in openFind() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in takeOverOutsideChanges() }
         .onReceive(NotificationCenter.default.publisher(for: .liteVUEExportOutline)) { _ in exportOutline() }
         .onReceive(NotificationCenter.default.publisher(for: .liteVUEOpenFileURL)) { _ in openPendingFileFromSystem() }
     }
@@ -372,7 +390,7 @@ public struct MainWindowView: View {
                         .foregroundColor(Color.secondary)
                 }
             } else if !viewModel.selectedLinkIDs.isEmpty {
-                Text("\(viewModel.selectedLinkIDs.count) link selected • Drag center to curve • ⌫ Delete")
+                Text("\(viewModel.selectedLinkIDs.count) link\(viewModel.selectedLinkIDs.count == 1 ? "" : "s") selected • Drag center to curve • ⌫ Delete")
                     .font(.system(size: 10.5))
                     .foregroundColor(Color.secondary)
             } else {
@@ -447,6 +465,7 @@ public struct MainWindowView: View {
                     currentFileURL = url
                     NSApp.keyWindow?.title = "LiteVUE — \(url.lastPathComponent)"
                     frameAfterLayout()
+                    if let before = MapCommand.versionBeforeUpdate(of: url) { viewModel.showChanges(since: before) }
                     return
                 }
             }
@@ -555,6 +574,15 @@ public struct MainWindowView: View {
 
     private func saveDocument() {
         if let url = currentFileURL {
+            if let now = FileStamp(url), now != fileStamp {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "“\(url.lastPathComponent)” was changed by another program"
+                alert.informativeText = "Saving now replaces those changes with your version."
+                alert.addButton(withTitle: "Cancel")
+                alert.addButton(withTitle: "Replace")
+                guard alert.runModal() == .alertSecondButtonReturn else { return }
+            }
             writeDocument(to: url)
             UserDefaults.standard.set(url.path, forKey: "LiteVUE_LastOpenedFilePath")
         } else {
@@ -576,11 +604,29 @@ public struct MainWindowView: View {
         }
     }
 
+    /// Called when LiteVUE comes to the front: shows what another program changed in the open file meanwhile.
+    private func takeOverOutsideChanges() {
+        guard let url = currentFileURL, let now = FileStamp(url), now != fileStamp,
+              let data = try? Data(contentsOf: url), let newer = try? DocumentModel.fromJSONData(data) else { return }
+        fileStamp = now
+        guard newer != viewModel.document else { return viewModel.markDocumentSaved() }
+        if viewModel.hasUnsavedChanges {
+            let alert = NSAlert()
+            alert.messageText = "“\(url.lastPathComponent)” was changed by another program"
+            alert.informativeText = "You also have changes here that are not saved. If you load the other version, Undo brings yours back."
+            alert.addButton(withTitle: "Keep Mine")
+            alert.addButton(withTitle: "Load Other Version")
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+        }
+        viewModel.takeOver(newer)
+    }
+
     private func writeDocument(to url: URL) {
         do {
             let data = try viewModel.document.toJSONData()
             try data.write(to: url, options: .atomic)
             viewModel.markDocumentSaved()
+            if url == currentFileURL { fileStamp = FileStamp(url) }
             NSApp.keyWindow?.title = "LiteVUE — \(url.lastPathComponent)"
         } catch {
             presentError("Failed to save map: \(error.localizedDescription)")
@@ -616,6 +662,8 @@ public struct MainWindowView: View {
         UserDefaults.standard.set(url.path, forKey: "LiteVUE_LastOpenedFilePath")
         NSApp.keyWindow?.title = "LiteVUE — \(url.lastPathComponent)"
         frameAfterLayout()
+        // An AI worked on this map while it was closed: show what is new
+        if let before = MapCommand.versionBeforeUpdate(of: url) { viewModel.showChanges(since: before) }
         return true
     }
 
@@ -913,11 +961,6 @@ public struct MainWindowView: View {
                         viewModel.ungroupSelected()
                         return nil
                     }
-                    if event.keyCode == 45 || chars == "n" {
-                        let newID = viewModel.addNodeAtCenter(isContainer: true)
-                        viewModel.editingNodeID = newID
-                        return nil
-                    }
                 } else {
                     // Standard Command Shortcuts (no shift)
                     if event.keyCode == 8 || chars == "c" {
@@ -1031,6 +1074,9 @@ public struct MainWindowView: View {
                         return nil
                     case "p":
                         viewModel.togglePathwayForSelection()
+                        return nil
+                    case "m":
+                        viewModel.toggleMark()
                         return nil
                     case "f":
                         withAnimation(.easeOut(duration: 0.15)) {
@@ -1270,12 +1316,83 @@ struct EditNotificationHandler: ViewModifier {
         case "pasteStyle": viewModel.pasteStyle()
         case "selectAllNodes": viewModel.selectAllNodes()
         case "selectAllLinks": viewModel.selectAllLinks()
+        case "layoutMap":
+            viewModel.autoLayoutMap()
+            viewModel.zoomToFit()
+        case "copyMapText":
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(viewModel.mapText, forType: .string)
+            viewModel.tell("Copied. Paste it into any AI chat; it explains itself.")
+        case "exportGuide": exportGuide()
+        case "mark": viewModel.toggleMark()
+        case "pasteMapText": pasteMapText()
+        case "updateMapText": updateMapText()
+        case "review":
+            if viewModel.isReviewing { viewModel.endReview() } else if !viewModel.startReview() { viewModel.tell("Nothing to step through. Select something and press M to mark it.") }
         case "toggleCollapseAll":
             // VUE's ⌘K: collapse everything, or expand everything when all are already collapsed
             let anyOpen = viewModel.document.nodes.values.contains { $0.isContainer && !$0.childIDs.isEmpty && !$0.isCollapsed }
             viewModel.setAllContainersCollapsed(anyOpen)
         default: break
         }
+    }
+
+    /// Brings copied text, usually an AI's answer, back into the open map. Asks before anything is removed.
+    private func updateMapText() {
+        let text = NSPasteboard.general.string(forType: .string) ?? ""
+        let update = viewModel.updateMap(with: text)
+        let alert = NSAlert()
+        func list(_ lines: [String]) -> String { lines.prefix(12).map { "• " + $0 }.joined(separator: "\n") + (lines.count > 12 ? "\n… and \(lines.count - 12) more" : "") }
+        if update.isUnrelated || (update.changes.isEmpty && (update.missing.isEmpty || !update.isWhole)) {
+            alert.messageText = update.isUnrelated ? "The copied text is not about this map" : "Nothing to change"
+            alert.informativeText = update.isUnrelated ? "It names no concept of the open map. Use Paste Text as Map to draw it as a new one." : ""
+            alert.runModal()
+            return
+        }
+        // The marks on the canvas show what changed; a dialog appears only when there is something to decide or check
+        guard !update.report.isEmpty || (update.isWhole && !update.missing.isEmpty) else { return }
+        alert.messageText = update.changes.isEmpty ? "Nothing changed" : "Map updated"
+        var parts: [String] = []
+        if !update.report.isEmpty { parts.append("Please check:\n" + list(update.report)) }
+        if update.isWhole, !update.missing.isEmpty { // someone who sends only changes leaves out nearly everything
+            alert.messageText = "The text leaves some things out. Keep them in the map?"
+            parts.append(list(update.missing))
+            alert.addButton(withTitle: "Keep Them")
+            alert.addButton(withTitle: "Remove Them")
+        }
+        alert.informativeText = parts.joined(separator: "\n\n")
+        if alert.runModal() == .alertSecondButtonReturn { viewModel.updateMap(with: text, removeMissing: true) }
+    }
+
+    /// Saves one file that teaches any AI to draw and change maps. The person decides where it goes.
+    private func exportGuide() {
+        guard let program = Bundle.main.executablePath, let url = Bundle.main.url(forResource: "SKILL", withExtension: "md", subdirectory: "litevue-map"),
+              let skill = try? String(contentsOf: url, encoding: .utf8) else { return viewModel.tell("The guide is missing from this copy of LiteVUE.") }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "SKILL.md"
+        panel.canCreateDirectories = true
+        panel.message = "This one file teaches any AI to use LiteVUE. Attach it to a chat, or ask your AI app to add it as a skill."
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        do {
+            try Data(MapCommand.guide(skill, program: program).utf8).write(to: file, options: .atomic)
+            viewModel.tell("Saved. Give the file to an AI and ask it for a map.")
+        } catch { viewModel.tell("Could not save the guide: \(error.localizedDescription)") }
+    }
+
+    /// Draws copied LiteVUE text or Mermaid, then says what the reader was unsure about.
+    private func pasteMapText() {
+        let text = NSPasteboard.general.string(forType: .string) ?? ""
+        let alert = NSAlert()
+        if let report = viewModel.insertMap(fromText: text) {
+            viewModel.zoomToFit()
+            guard !report.isEmpty else { return }
+            alert.messageText = "Map added. Please check:"
+            alert.informativeText = report.prefix(12).joined(separator: "\n") + (report.count > 12 ? "\n… and \(report.count - 12) more" : "")
+        } else {
+            alert.messageText = "Nothing to draw"
+            alert.informativeText = "Copy some map text first, for example:\nCustomer -> Cart : adds items to"
+        }
+        alert.runModal()
     }
 }
 

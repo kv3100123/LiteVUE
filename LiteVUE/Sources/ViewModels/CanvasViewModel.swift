@@ -47,19 +47,6 @@ public enum CanvasHitTarget: Equatable, Sendable {
     case none
 }
 
-public struct RenderableLink: Identifiable, Sendable {
-    public var id: UUID { link.id }
-    public let link: LinkModel
-    public let sourceID: UUID
-    public let targetID: UUID
-
-    public init(link: LinkModel, sourceID: UUID, targetID: UUID) {
-        self.link = link
-        self.sourceID = sourceID
-        self.targetID = targetID
-    }
-}
-
 @MainActor
 public final class CanvasViewModel: ObservableObject {
     @Published public var document: DocumentModel = DocumentModel() {
@@ -67,7 +54,12 @@ public final class CanvasViewModel: ObservableObject {
             recomputeRenderLayers()
         }
     }
-    @Published public var selectedNodeIDs: Set<UUID> = []
+    @Published public var selectedNodeIDs: Set<UUID> = [] {
+        didSet { if selectedNodeIDs != oldValue { updateSelectionCrowding() } }
+    }
+    /// How busy it is around each selected unit (0...1): the strength of its glow. Counted when the selection changes
+    /// and when an edit or a move is finished, never while dragging, panning or zooming.
+    @Published public private(set) var selectionCrowding: [UUID: CGFloat] = [:]
     @Published public var selectedLinkIDs: Set<UUID> = [] {
         didSet {
             // Live inspector typing keeps trailing spaces; settle the text once the link is left.
@@ -79,8 +71,22 @@ public final class CanvasViewModel: ObservableObject {
                 }
             }
             undoCoalescingKey = nil
+            updateSelectedLinkEnds()
         }
     }
+    /// Units joined by the selected links, shown with a soft highlight (a closed box stands in for what it hides).
+    @Published public private(set) var selectedLinkEnds: Set<UUID> = []
+    /// What somebody else changed, marked on the canvas until the person is done with it. Never saved.
+    @Published public private(set) var review: MapChanges?
+    /// True while the bar that steps through changes and marks is shown.
+    @Published public private(set) var isReviewing = false
+    /// The stop being looked at, an index into `reviewStops`.
+    @Published public private(set) var reviewStop: Int?
+    /// The map before those changes, so they can be shown again.
+    private var reviewBefore: DocumentModel?
+    /// A short message above the status bar that goes away by itself.
+    @Published public private(set) var notice: String?
+    private var noticeTimer: Timer?
     @Published public var activeTool: ToolType = .select
     @Published public var zoomScale: CGFloat = 1.0
     @Published public var panOffset: CGPoint = .zero
@@ -91,6 +97,8 @@ public final class CanvasViewModel: ObservableObject {
     public private(set) var cachedVisibleLinks: [RenderableLink] = []
     /// Step number of each node on the active pathway, for the canvas badges.
     public private(set) var cachedPathwaySteps: [UUID: Int] = [:]
+    /// What the person marked, for the canvas and the bar.
+    private var cachedMarks: [MapChanges.Change] = []
     private var cachedNodeCount: Int = 0
     private var cachedLinkCount: Int = 0
 
@@ -104,6 +112,8 @@ public final class CanvasViewModel: ObservableObject {
     @Published public var connectingSourceID: UUID?
     @Published public var connectingCurrentPoint: CGPoint?
     @Published public var hoveredTargetNodeID: UUID?
+    /// Whether the pointer has been outside the unit a link is being drawn from.
+    private var connectingLeftSource = false
     @Published public var hoveredLinkID: UUID?
 
     // Interactive drag & drop zone state
@@ -143,6 +153,8 @@ public final class CanvasViewModel: ObservableObject {
     @Published public var editingLinkID: UUID? = nil {
         didSet {
             guard let id = editingLinkID, id != oldValue else { return }
+            // "3 links" is a count, not a text to edit
+            if mergedLine(of: id) != nil { editingLinkID = nil; return }
             cancelledEditIDs.remove(id)
             isCancellingEdit = false
         }
@@ -279,6 +291,8 @@ public final class CanvasViewModel: ObservableObject {
         cancelledEditIDs.removeAll()
         document = newDocument
         savedDocument = document // compare against the normalized map, not the raw file
+        endReview()
+        reviewBefore = nil
         clearSelection()
         cancelConnecting()
         hoveredContainerID = nil
@@ -303,9 +317,26 @@ public final class CanvasViewModel: ObservableObject {
             // A press that changed nothing must not cost the user an undo step
             if undoStack.last == document {
                 undoStack.removeLast()
+            } else {
+                settleLinks() // while `document` still counts as one step with the move
             }
             recomputeRenderLayers()
         }
+    }
+
+    /// Lines that the last step left behind a unit or over a title find a new way (part of that undo step).
+    private func settleLinks() {
+        guard let before = undoStack.last else { return }
+        var settled = document
+        LinkRouter.settle(since: before, in: &settled)
+        if settled != document { document = settled }
+    }
+
+    /// The same for certain links: new ones, or with new words.
+    private func settleLinks(_ ids: Set<UUID>) {
+        var settled = document
+        LinkRouter.settle(ids, in: &settled)
+        if settled != document { document = settled }
     }
 
     public func snapshot() {
@@ -333,6 +364,7 @@ public final class CanvasViewModel: ObservableObject {
         undoCoalescingKey = nil
         redoStack.append(document)
         document = prev
+        if review != nil, prev == reviewBefore { endReview() }
         selectedNodeIDs.removeAll()
         selectedLinkIDs.removeAll()
         editingNodeID = nil
@@ -374,7 +406,7 @@ public final class CanvasViewModel: ObservableObject {
         screenToCanvas(point: CGPoint(x: size.width / 2.0, y: size.height / 2.0))
     }
 
-    public func isLightColor(_ hex: String) -> Bool {
+    public func isLightColor(_ hex: String) -> Bool { // same rule as LookTable.isLight
         let clean = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
         guard clean.count >= 6, let int = UInt64(clean.prefix(6), radix: 16) else { return false }
         let r = Double((int >> 16) & 0xFF) / 255.0
@@ -395,7 +427,7 @@ public final class CanvasViewModel: ObservableObject {
             at: center,
             label: isContainer ? "Container Group" : "New Concept",
             shape: .roundedRect,
-            fillColor: isContainer ? "#1E293B" : "#D5E3F8",
+            fillColor: isContainer ? LookTable.current.boxFill : LookTable.current.unitFill,
             isContainer: isContainer
         )
     }
@@ -437,7 +469,7 @@ public final class CanvasViewModel: ObservableObject {
         at position: CGPoint,
         label: String = "Concept",
         shape: NodeShapeType = .roundedRect,
-        fillColor: String = "#D5E3F8",
+        fillColor: String = LookTable.current.unitFill,
         width: CGFloat? = nil,
         height: CGFloat? = nil,
         isContainer: Bool = false,
@@ -480,7 +512,7 @@ public final class CanvasViewModel: ObservableObject {
         at position: CGPoint,
         label: String = "Concept",
         side: CGFloat = 80.0,
-        fillColor: String = "#D5E3F8"
+        fillColor: String = LookTable.current.unitFill
     ) -> UUID {
         return addNode(
             at: position,
@@ -508,7 +540,7 @@ public final class CanvasViewModel: ObservableObject {
             at: position,
             label: text,
             shape: .rectangle,
-            fillColor: "#FEF08A",
+            fillColor: LookTable.current.noteFill,
             width: width ?? 160,
             // A note created with text already in it starts tall enough to show all of it
             height: height ?? max(50, GeometryMath.textNoteContentHeight(for: text, fontSize: 11.0, width: width ?? 160)),
@@ -604,9 +636,26 @@ public final class CanvasViewModel: ObservableObject {
         }
     }
 
+    /// The "3 links" line that stands for this link while a box is closed, if there is one.
+    private func mergedLine(of id: UUID) -> RenderableLink? {
+        cachedVisibleLinks.first { $0.isMerged && $0.ids.contains(id) }
+    }
+
+    private func updateSelectionCrowding() {
+        let crowding = Readability.crowding(around: selectedNodeIDs, units: cachedLeafAndCollapsedNodes, lines: cachedVisibleLinks, in: document)
+        if crowding != selectionCrowding { selectionCrowding = crowding }
+    }
+
+    private func updateSelectedLinkEnds() {
+        let ends = selectedLinkIDs.isEmpty ? [] : Set(cachedVisibleLinks.filter { !selectedLinkIDs.isDisjoint(with: $0.ids) }.flatMap { [$0.sourceID, $0.targetID] })
+        if ends != selectedLinkEnds { selectedLinkEnds = ends }
+    }
+
+    /// Selects a link; a merged line selects every link it stands for.
     public func selectLink(_ id: UUID, exclusive: Bool = true) {
+        let ids = Set(mergedLine(of: id)?.ids ?? [id])
         if exclusive {
-            selectedLinkIDs = [id]
+            selectedLinkIDs = ids
             selectedNodeIDs.removeAll()
             editingNodeID = nil
             if editingLinkID != id {
@@ -614,9 +663,9 @@ public final class CanvasViewModel: ObservableObject {
             }
         } else {
             if selectedLinkIDs.contains(id) {
-                selectedLinkIDs.remove(id)
+                selectedLinkIDs.subtract(ids)
             } else {
-                selectedLinkIDs.insert(id)
+                selectedLinkIDs.formUnion(ids)
             }
         }
     }
@@ -670,24 +719,30 @@ public final class CanvasViewModel: ObservableObject {
         let structureChanged = document.nodes.count != cachedNodeCount || document.links.count != cachedLinkCount
         if isInteracting && !structureChanged {
             // Fast path for 120fps active dragging: only refresh values of cached items without tree traversals
-            for i in cachedExpandedContainers.indices {
-                let id = cachedExpandedContainers[i].id
-                if let updated = document.nodes[id] {
-                    cachedExpandedContainers[i] = updated
+            var changed: Set<UUID> = []
+            func refresh(_ nodes: inout [NodeModel]) {
+                for i in nodes.indices {
+                    guard let updated = document.nodes[nodes[i].id], updated != nodes[i] else { continue }
+                    changed.insert(updated.id)
+                    nodes[i] = updated
                 }
             }
-            for i in cachedLeafAndCollapsedNodes.indices {
-                let id = cachedLeafAndCollapsedNodes[i].id
-                if let updated = document.nodes[id] {
-                    cachedLeafAndCollapsedNodes[i] = updated
+            refresh(&cachedExpandedContainers)
+            refresh(&cachedLeafAndCollapsedNodes)
+            // Lines that changed, or whose unit did, arrive somewhere else at both of their units
+            var touched: Set<UUID> = []
+            var lines = cachedVisibleLinks
+            for i in lines.indices {
+                let line = lines[i].refreshed(from: document)
+                if line.link != lines[i].link || changed.contains(line.sourceID) || changed.contains(line.targetID) {
+                    touched.formUnion([line.sourceID, line.targetID])
                 }
+                lines[i] = line
             }
-            for i in cachedVisibleLinks.indices {
-                let item = cachedVisibleLinks[i]
-                if let updated = document.links[item.id] {
-                    cachedVisibleLinks[i] = RenderableLink(link: updated, sourceID: item.sourceID, targetID: item.targetID)
-                }
-            }
+            if !touched.isEmpty { lines = LinkSpacing.keepingDistance(lines, at: touched, in: document) }
+            touched.formUnion(changed)
+            if !touched.isEmpty { lines = HiddenLines.marking(lines, under: cachedLeafAndCollapsedNodes, changed: touched, in: document) }
+            cachedVisibleLinks = lines
             return
         }
 
@@ -695,16 +750,9 @@ public final class CanvasViewModel: ObservableObject {
         cachedExpandedContainers = nodesToRender.filter { $0.isContainer && !$0.isCollapsed }
         cachedLeafAndCollapsedNodes = nodesToRender.filter { !$0.isContainer || $0.isCollapsed }
 
-        var links: [RenderableLink] = []
-        links.reserveCapacity(document.linkOrder.count)
-        for linkID in document.linkOrder {
-            guard let link = document.links[linkID] else { continue }
-            let srcID = visibleAncestor(for: link.sourceNodeID)
-            let tgtID = visibleAncestor(for: link.targetNodeID)
-            if srcID == tgtID { continue }
-            links.append(RenderableLink(link: link, sourceID: srcID, targetID: tgtID))
-        }
-        cachedVisibleLinks = links
+        cachedVisibleLinks = HiddenLines.marking(ContainmentEngine.visibleLinks(in: document), under: cachedLeafAndCollapsedNodes, in: document)
+        updateSelectedLinkEnds()
+        updateSelectionCrowding()
         cachedNodeCount = document.nodes.count
         cachedLinkCount = document.links.count
 
@@ -713,6 +761,7 @@ public final class CanvasViewModel: ObservableObject {
             steps[entry.nodeID] = index + 1
         }
         cachedPathwaySteps = steps
+        cachedMarks = MapChanges.marks(in: document)
     }
 
     /// Fast hit-test to determine if a point starts on a draggable node surface (leaf node, collapsed container, or container header)
@@ -770,12 +819,16 @@ public final class CanvasViewModel: ObservableObject {
     /// Geometry of a link as currently displayed, routed to visible ancestors of hidden endpoints.
     /// Nil when the link is not on screen (fully inside a collapsed container).
     public func displayedGeometry(of link: LinkModel) -> LinkGeometry? {
+        // As it is drawn: merged with others, and a loop where LiteVUE laid it
+        let shown = cachedVisibleLinks.first { $0.ids.contains(link.id) }, line = shown?.link, ends = shown?.ends ?? LinkEnds()
+        var link = mergedLine(of: link.id)?.link ?? link
+        link.loop = link.loop ?? line?.loop
         let srcID = visibleAncestor(for: link.sourceNodeID)
         let tgtID = visibleAncestor(for: link.targetNodeID)
-        guard srcID != tgtID,
+        guard srcID != tgtID || (link.sourceNodeID == link.targetNodeID && srcID == link.sourceNodeID),
               let source = document.nodes[srcID],
               let target = document.nodes[tgtID] else { return nil }
-        return LinkGeometry(link: link, source: source, target: target)
+        return LinkGeometry(link: link, source: source, target: target, ends: ends)
     }
 
     /// Evaluates if a canvas point hits any link line, label, or apex handle in reverse linkOrder.
@@ -785,9 +838,9 @@ public final class CanvasViewModel: ObservableObject {
         var closestLinkID: UUID?
         var minDistance: CGFloat = tolerance
 
-        for linkID in document.linkOrder.reversed() {
-            guard let link = document.links[linkID],
-                  let geometry = displayedGeometry(of: link) else { continue }
+        for item in cachedVisibleLinks.reversed() {
+            guard let source = document.nodes[item.sourceID], let target = document.nodes[item.targetID] else { continue }
+            let link = item.link, geometry = LinkGeometry(item, source: source, target: target)
 
             // 1. Check distance to label pill / button (360° rotationally-invariant Golden Ratio position)
             // The "+ Label" pill is drawn for a hovered link too, so its rect must count while hovered;
@@ -796,7 +849,7 @@ public final class CanvasViewModel: ObservableObject {
             let showsLabelPill = !link.label.isEmpty || isSelected || hoveredLinkID == link.id
             if showsLabelPill {
                 let displayLabel = link.label.isEmpty ? "+ Label" : link.label
-                let labelRect = GeometryMath.linkLabelRect(center: geometry.labelPoint, label: displayLabel)
+                let labelRect = geometry.labelRect(for: displayLabel)
                 let margin = max(tolerance / 2.0, 8.0)
                 if labelRect.insetBy(dx: -margin, dy: -margin).contains(canvasPoint) {
                     // Links are walked topmost first; an exact label hit cannot be beaten
@@ -834,8 +887,12 @@ public final class CanvasViewModel: ObservableObject {
     }
 
     /// Resolves a click in paint order. Leaf nodes and collapsed containers are drawn above links,
-    /// so they win outright; links beat the expanded containers drawn beneath them.
+    /// so they win outright; links beat the expanded containers drawn beneath them. The words of a selected link lie on top.
     public func hitTarget(at canvasPoint: CGPoint) -> CanvasHitTarget {
+        for item in cachedVisibleLinks.reversed() where selectedLinkIDs.contains(item.id) {
+            guard let geometry = displayedGeometry(of: item.link) else { continue }
+            if geometry.labelRect(for: item.link.label.isEmpty ? "+ Label" : item.link.label).contains(canvasPoint) { return .link(item.id) }
+        }
         for node in cachedLeafAndCollapsedNodes.reversed() where GeometryMath.contains(point: canvasPoint, in: node) {
             return .node(node.id)
         }
@@ -865,8 +922,9 @@ public final class CanvasViewModel: ObservableObject {
         for id in selectedLinkIDs {
             guard let link = document.links[id], let geometry = displayedGeometry(of: link) else { continue }
             let displayLabel = link.label.isEmpty ? "+ Label" : link.label
-            if canvasPoint.distance(to: geometry.curvatureHandlePoint(displayLabel: displayLabel)) <= 13.0 ||
-               canvasPoint.distance(to: geometry.arrowCyclerPoint) <= 16.0 {
+            // Handles keep their size on screen
+            if canvasPoint.distance(to: geometry.curvatureHandlePoint(displayLabel: displayLabel)) * zoomScale <= 13.0 ||
+               canvasPoint.distance(to: geometry.arrowCyclerPoint) * zoomScale <= 16.0 {
                 return true
             }
         }
@@ -941,7 +999,7 @@ public final class CanvasViewModel: ObservableObject {
         for (id, link) in document.links {
             let srcID = visibleAncestor(for: link.sourceNodeID)
             let tgtID = visibleAncestor(for: link.targetNodeID)
-            guard srcID != tgtID else { continue }
+            guard displayedGeometry(of: link) != nil else { continue }
             if let src = document.nodes[srcID],
                let tgt = document.nodes[tgtID] {
                 // Link is selected only if both connected endpoint nodes are fully contained within selection frame
@@ -1384,6 +1442,7 @@ public final class CanvasViewModel: ObservableObject {
         guard var node = document.nodes[id] else { return }
         snapshot()
         node.shape = shape
+        node.hasOwnLook = !node.tags.isEmpty
         if shape != .rectangle {
             node.isTextNote = false
         }
@@ -1394,6 +1453,7 @@ public final class CanvasViewModel: ObservableObject {
         guard var node = document.nodes[id] else { return }
         snapshot()
         node.fillColorHex = fillColorHex
+        node.hasOwnLook = !node.tags.isEmpty
         let isLight = isLightColor(fillColorHex)
         node.textColorHex = isLight ? "#1E293B" : "#FFFFFF"
         node.strokeColorHex = isLight ? "#475569" : "#1D4ED8"
@@ -1525,7 +1585,7 @@ public final class CanvasViewModel: ObservableObject {
                         minY = min(minY, child.y)
                     }
                 }
-                let actualHeaderH = max(LayoutConstants.containerHeaderHeight, CGFloat(node.label.components(separatedBy: "\n").count) * (node.fontSize * 1.35) + 16.0)
+                let actualHeaderH = ContainmentEngine.effectiveHeaderHeight(for: node)
                 let pad = LayoutConstants.containerPadding
                 if node.x > minX - pad {
                     node.x = minX - pad
@@ -1628,6 +1688,14 @@ public final class CanvasViewModel: ObservableObject {
         guard !containersToLayout.isEmpty else { return }
         snapshot()
 
+        // Boxes whose contents are linked are drawn in link order; the grid below is for unlinked contents
+        let linked = containersToLayout.filter { LayoutEngine.hasLinks(inside: $0, in: document) }
+        for id in linked.sorted(by: { containmentDepth(of: $0) > containmentDepth(of: $1) }) {
+            LayoutEngine.layoutContainer(id, in: &document)
+        }
+        containersToLayout.subtract(linked)
+        guard !containersToLayout.isEmpty else { return }
+
         // Multiple iterations to reach physical layout convergence across nested hierarchies (bounded at 5 to prevent infinite loops)
         let maxIterations = 5
         let epsilon: CGFloat = 0.5
@@ -1666,6 +1734,222 @@ public final class CanvasViewModel: ObservableObject {
 
     public func autoLayoutContainer(id: UUID) {
         autoLayoutSelected(nodeIDs: [id])
+    }
+
+    /// Lays out the whole map again, following its links and boxes. One undo step.
+    public func autoLayoutMap() {
+        guard !document.nodes.isEmpty else { return }
+        snapshot()
+        LayoutEngine.layoutMap(in: &document)
+    }
+
+    // MARK: - Map as Text (for AIs, notes and Mermaid)
+
+    /// Draws text (LiteVUE text or a Mermaid flowchart) below what is already on the canvas, as one undo step,
+    /// and selects it. Returns what the reader reported, or nil when the text holds no units.
+    @discardableResult
+    public func insertMap(fromText text: String) -> [String]? {
+        let graph = MapLanguage.read(text)
+        guard !graph.units.isEmpty else { return nil }
+        var (map, report) = MapLanguage.document(from: graph)
+        LayoutEngine.makeOverview(in: &map)
+        snapshot()
+        let old = document.nodes.values.filter { $0.parentID == nil }.map(\.effectiveRect)
+        let new = map.nodes.values.filter { $0.parentID == nil }.map(\.effectiveRect)
+        let left = new.map(\.minX).min() ?? 0, top = new.map(\.minY).min() ?? 0
+        let delta = old.isEmpty ? CGPoint(x: 100 - left, y: 100 - top)
+            : CGPoint(x: old.map(\.minX).min()! - left, y: old.map(\.maxY).max()! + 60 - top)
+        var updated = document
+        if old.isEmpty, !graph.title.isEmpty { updated.title = graph.title }
+        for id in map.nodeOrder {
+            guard var node = map.nodes[id] else { continue }
+            node.x += delta.x
+            node.y += delta.y
+            updated.nodes[id] = node
+            updated.nodeOrder.append(id)
+        }
+        for id in map.linkOrder { updated.links[id] = map.links[id]; updated.linkOrder.append(id) }
+        document = updated
+        selectedNodeIDs = Set(map.nodeOrder.filter { !isNodeHidden($0) })
+        selectedLinkIDs.removeAll()
+        return report
+    }
+
+    /// The whole map as LiteVUE text, ready to paste into a chat with an AI. The rules follow as comments, so an AI
+    /// that has never heard of LiteVUE can answer in a form that can be brought back.
+    public var mapText: String {
+        let map = document.nodes.isEmpty ? "" : MapLanguage.text(of: document) + "\n"
+        return map + (["This is \(document.nodes.isEmpty ? "how to write " : "")a LiteVUE map. How to answer:",
+                       "Say in a sentence what you understood. Then give map text in one code block, without comments.",
+                       "To change this map, write only the lines that are new or different, with the names exactly as above.",
+                       "To rename a unit: New name #Old name", ""] + MapLanguage.ruleCard.components(separatedBy: "\n")).map { ("// " + $0).trimmingCharacters(in: .whitespaces) }.joined(separator: "\n") + "\n"
+    }
+
+    /// Brings changed text back into this map as one undo step and marks what changed (see `MapUpdate`).
+    /// Nothing is applied when the text is about another map.
+    @discardableResult
+    public func updateMap(with text: String, removeMissing: Bool = false) -> MapUpdate {
+        let update = MapUpdate(document, with: text, removeMissing: removeMissing)
+        guard !update.isUnrelated, update.document != document else { return update }
+        show(update.document)
+        return update
+    }
+
+    /// Takes over a version of this map that another program wrote. Undo brings the version before back.
+    public func takeOver(_ newer: DocumentModel) {
+        show(newer)
+        markDocumentSaved()
+        if review == nil { tell("Updated from the file. Only positions or looks changed.") }
+    }
+
+    private func show(_ map: DocumentModel) {
+        let before = document
+        cancelEditing()
+        snapshot()
+        document = map
+        clearSelection()
+        showChanges(since: before)
+    }
+
+    // MARK: - What Changed
+
+    /// Marks what is new or different since `before`. False when nothing worth reading is.
+    @discardableResult
+    public func showChanges(since before: DocumentModel) -> Bool {
+        let changes = MapChanges(from: before, to: document)
+        reviewStop = nil
+        review = changes.list.isEmpty ? nil : changes
+        reviewBefore = before
+        isReviewing = review != nil
+        return isReviewing
+    }
+
+    /// Shows the last changes again, and the person's own marks. False when there is neither.
+    @discardableResult
+    public func startReview() -> Bool {
+        if let before = reviewBefore { showChanges(since: before) }
+        isReviewing = !reviewStops.isEmpty
+        return isReviewing
+    }
+
+    /// Closes the bar. Marks for changes go away with it; the person's own stay in the map.
+    public func endReview() {
+        review = nil
+        reviewStop = nil
+        isReviewing = false
+    }
+
+    /// Everything to step through: what changed, then what the person marked.
+    public var reviewStops: [MapChanges.Change] { (review?.list ?? []) + cachedMarks }
+
+    /// Marks the selection as worth a look, or removes the marks when everything selected has one.
+    public func toggleMark() {
+        let nodes = selectedNodeIDs.filter { document.nodes[$0] != nil }, links = selectedLinkIDs.filter { document.links[$0] != nil }
+        guard !nodes.isEmpty || !links.isEmpty else { return tell("Select what you want to mark first.") }
+        let unmark = nodes.allSatisfy { document.nodes[$0]?.mark != nil } && links.allSatisfy { document.links[$0]?.mark != nil }
+        snapshot()
+        var map = document
+        for id in nodes where unmark || map.nodes[id]?.mark == nil { map.nodes[id]?.mark = unmark ? nil : "" }
+        for id in links where unmark || map.links[id]?.mark == nil { map.links[id]?.mark = unmark ? nil : "" }
+        document = map
+    }
+
+    /// Sets the words of one mark while they are typed (one undo step), or removes it with nil.
+    public func setMark(id: UUID, to words: String?) {
+        let old = document.nodes[id].map(\.mark) ?? document.links[id].map(\.mark) ?? nil
+        guard old != words else { return }
+        if old == nil || words == nil { snapshot() } else { coalescedSnapshot(key: "mark-\(id)") }
+        if document.nodes[id] != nil { document.nodes[id]?.mark = words } else { document.links[id]?.mark = words }
+    }
+
+    /// Goes to the next or previous stop and brings it to the middle of the window.
+    public func stepReview(by step: Int) {
+        let count = reviewStops.count
+        guard count > 0 else { return }
+        let stop = reviewStop.map { ($0 + step + count) % count } ?? (step > 0 ? 0 : count - 1)
+        reviewStop = stop
+        guard let rect = reviewMarks.first(where: { $0.stops.contains(stop) })?.rect else { return }
+        zoomScale = min(1.5, max(0.8, zoomScale)) // near enough to read
+        panOffset = CGPoint(x: viewportSize.width / 2 - rect.midX * zoomScale, y: viewportSize.height / 2 - rect.midY * zoomScale)
+    }
+
+    /// One mark on the canvas. A closed box, or a merged line, stands in for the changes it hides.
+    public struct ReviewMark: Identifiable {
+        public let id: UUID
+        public let isLink: Bool
+        public let rect: CGRect
+        public let title: String
+        public let stops: [Int]
+    }
+
+    public var reviewMarks: [ReviewMark] {
+        let list = reviewStops
+        guard !list.isEmpty else { return [] }
+        var units: [UUID: [Int]] = [:], lines: [UUID: [Int]] = [:], own: Set<UUID> = []
+        for (stop, change) in list.enumerated() {
+            guard let id = change.id else { continue }
+            if document.nodes[id] != nil {
+                let shown = ContainmentEngine.visibleAncestor(for: id, in: document)
+                units[shown, default: []].append(stop)
+                if shown == id { own.insert(id) }
+            } else if let line = cachedVisibleLinks.first(where: { $0.ids.contains(id) }) {
+                lines[line.id, default: []].append(stop)
+                if !line.isMerged { own.insert(line.id) }
+            } else if let link = document.links[id] { // both ends in the same closed box
+                units[ContainmentEngine.visibleAncestor(for: link.sourceNodeID, in: document), default: []].append(stop)
+            }
+        }
+        func title(_ id: UUID, _ stops: [Int]) -> String {
+            let mine = own.contains(id) ? stops.filter { list[$0].id == id } : [], hidden = stops.count - mine.count
+            let words = mine.map { stop -> String in
+                switch list[stop].kind {
+                case .new: return "New"
+                case .marked:
+                    let said = (document.nodes[id]?.mark ?? document.links[id]?.mark ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    return said.isEmpty ? "Marked" : said.count > 32 ? said.prefix(30) + "…" : said
+                default: return "Changed"
+                }
+            }
+            return (words + (hidden > 0 ? ["\(hidden) inside"] : [])).joined(separator: ", ")
+        }
+        return document.nodeOrder.compactMap { id in
+            guard let stops = units[id], let node = document.nodes[id] else { return nil }
+            return ReviewMark(id: id, isLink: false, rect: node.effectiveRect, title: title(id, stops), stops: stops)
+        } + cachedVisibleLinks.compactMap { line in
+            guard let stops = lines[line.id], let geometry = displayedGeometry(of: line.link) else { return nil }
+            return ReviewMark(id: line.id, isLink: true, rect: CGRect(x: geometry.labelPoint.x, y: geometry.labelPoint.y, width: 0, height: 0), title: title(line.id, stops), stops: stops)
+        }
+    }
+
+    /// Shows a short message for a few seconds.
+    public func tell(_ message: String) {
+        if notice != message { notice = message }
+        noticeTimer?.invalidate()
+        noticeTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.notice = nil }
+        }
+    }
+
+    /// Says what a unit is: one tag of `group` ("kind" or "status"), or nil for none. Its look follows from `LookTable`.
+    public func setTag(id: UUID, group: String, to tag: String?) {
+        guard var node = document.nodes[id] else { return }
+        let table = LookTable.current
+        let tags = table.normalized(node.tags.filter { table.group(of: $0) != group } + (tag.map { [$0] } ?? []))
+        guard tags != node.tags else { return }
+        snapshot()
+        node.tags = tags
+        table.restyle(&node)
+        if !node.isContainer && !node.isTextNote { // a diamond needs more room than a box for the same words
+            let size = LayoutEngine.fittingSize(for: node), center = node.center
+            if size.width > node.width || size.height > node.height {
+                node.width = max(node.width, size.width)
+                node.height = max(node.height, size.height)
+                node.x = center.x - node.width / 2
+                node.y = center.y - node.height / 2
+            }
+        }
+        document.nodes[id] = node
+        if let parent = node.parentID { ContainmentEngine.refitContainerBounds(containerID: parent, in: &document) }
     }
 
     public func cancelEditing() {
@@ -1799,18 +2083,28 @@ public final class CanvasViewModel: ObservableObject {
 
     public func startConnecting(from nodeID: UUID, startPoint: CGPoint) {
         connectingSourceID = nodeID
+        connectingLeftSource = false
         connectingCurrentPoint = startPoint
         hoveredTargetNodeID = nil
     }
 
     public func updateConnecting(to point: CGPoint) {
         connectingCurrentPoint = point
-        let hitID = topmostNode(at: point, excluding: connectingSourceID.map { [$0] } ?? [])
-        hoveredTargetNodeID = hitID
+        if let source = connectingSourceID.flatMap({ document.nodes[$0] }), !source.effectiveRect.insetBy(dx: -8, dy: -8).contains(point) {
+            connectingLeftSource = true
+        }
+        hoveredTargetNodeID = connectionTarget(at: point)
+    }
+
+    /// The unit a link being drawn would end at. The unit it comes from counts once the pointer has left it, so a link
+    /// to itself is drawn by going out and back.
+    public func connectionTarget(at point: CGPoint) -> UUID? {
+        guard let sourceID = connectingSourceID else { return nil }
+        return topmostNode(at: point, excluding: connectingLeftSource ? [] : [sourceID])
     }
 
     public func finishConnecting(to targetNodeID: UUID) {
-        guard let sourceID = connectingSourceID, sourceID != targetNodeID,
+        guard let sourceID = connectingSourceID, sourceID != targetNodeID || connectingLeftSource,
               document.nodes[sourceID] != nil, document.nodes[targetNodeID] != nil else {
             cancelConnecting()
             return
@@ -1831,6 +2125,7 @@ public final class CanvasViewModel: ObservableObject {
 
         // Auto-rebalance all links in this pair's edge bundle into distinct non-overlapping lanes
         GeometryMath.rebalanceLinkBundle(nodeAID: sourceID, nodeBID: targetNodeID, in: &document)
+        settleLinks(Set(document.links.values.filter { Set([$0.sourceNodeID, $0.targetNodeID]) == [sourceID, targetNodeID] }.map(\.id)))
 
         selectLink(link.id, exclusive: true)
         editingLinkID = link.id
@@ -1843,7 +2138,7 @@ public final class CanvasViewModel: ObservableObject {
             return
         }
         snapshot()
-        let newNodeID = addNode(at: canvasPoint, label: "Concept", fillColor: "#D5E3F8", recordUndo: false)
+        let newNodeID = addNode(at: canvasPoint, label: "Concept", recordUndo: false)
         let link = LinkModel(
             label: "",
             sourceNodeID: sourceID,
@@ -1877,6 +2172,7 @@ public final class CanvasViewModel: ObservableObject {
             snapshot()
             link.label = trimmed
             document.links[id] = link
+            settleLinks([id])
         }
     }
 
@@ -1896,14 +2192,35 @@ public final class CanvasViewModel: ObservableObject {
         link.curvatureOffset = offset
         link.controlPoint1 = nil
         link.controlPoint2 = nil
-        link.isCurvatureManual = abs(offset) > 0.01
+        link.isCurvatureManual = abs(offset) > 0.01 || link.way != nil
         document.links[id] = link
+    }
+
+    /// Lays the turn of a loop at this point: any edge except the one with the title, any distance.
+    /// No undo step of its own: for use inside begin/commitInteraction.
+    public func moveLinkLoop(id: UUID, turningAt point: CGPoint) {
+        guard var link = document.links[id],
+              let source = document.nodes[visibleAncestor(for: link.sourceNodeID)],
+              let target = document.nodes[visibleAncestor(for: link.targetNodeID)],
+              let loop = LinkGeometry.loop(turningAt: point, source: source, target: target) else { return }
+        link.loop = loop
+        document.links[id] = link
+    }
+
+    /// Puts a loop on one side, as a single undoable action; nil leaves the place to LiteVUE again.
+    public func setLinkLoopSide(id: UUID, _ side: LoopSide?) {
+        guard let link = document.links[id], link.loop?.side != side else { return }
+        snapshot()
+        document.links[id]?.loop = side.map { LinkLoop(side: $0) }
     }
 
     /// One-shot "Straighten", as a single undoable action.
     public func straightenLink(id: UUID) {
-        guard let link = document.links[id], link.curvatureOffset != 0.0 || !link.usesAutomaticCurvature else { return }
+        guard let link = document.links[id] else { return }
+        if displayedGeometry(of: link)?.isLoop == true { return setLinkLoopSide(id: id, nil) }
+        guard link.curvatureOffset != 0.0 || link.way != nil || !link.usesAutomaticCurvature else { return }
         snapshot()
+        document.links[id]?.way = nil
         updateLinkCurvature(id: id, offset: 0.0)
     }
 
@@ -2011,7 +2328,7 @@ public final class CanvasViewModel: ObservableObject {
             width: (maxX - minX) + pad * 2.0,
             height: (maxY - minY) + pad * 2.0 + header,
             shape: .roundedRect,
-            fillColorHex: "#1E293B",
+            fillColorHex: LookTable.current.boxFill,
             strokeColorHex: "#475569",
             isContainer: true
         )
@@ -2099,9 +2416,9 @@ public final class CanvasViewModel: ObservableObject {
             cancelConnecting()
         }
         clearSelection()
-        let minScale = minimumZoomScale()
-        if zoomScale < minScale {
-            setZoomScale(minScale)
+        // A map that became small must not be left tiny in a corner
+        if zoomScale < quarterScreenZoom() {
+            setZoomScale(quarterScreenZoom())
         }
     }
 
@@ -2200,9 +2517,7 @@ public final class CanvasViewModel: ObservableObject {
     public func selectAll() {
         selectedNodeIDs = Set(document.nodes.filter { !isNodeHidden($0.key) }.keys)
         selectedLinkIDs = Set(document.links.filter { link in
-            let srcID = visibleAncestor(for: link.value.sourceNodeID)
-            let tgtID = visibleAncestor(for: link.value.targetNodeID)
-            return srcID != tgtID
+            displayedGeometry(of: link.value) != nil
         }.keys)
     }
 
@@ -2235,6 +2550,8 @@ public final class CanvasViewModel: ObservableObject {
             }
             clone.childIDs = []
             clone.parentID = nil
+            clone.placeHint = nil
+            clone.shortName = nil
             document.nodes[clone.id] = clone
             document.nodeOrder.append(clone.id)
             oldToNewMap[oldID] = clone.id
@@ -2359,6 +2676,8 @@ public final class CanvasViewModel: ObservableObject {
                 clone.y += delta.y
                 clone.childIDs = []
                 clone.parentID = nil
+                clone.placeHint = nil // it pointed at the original's neighbour
+                clone.shortName = nil // short names are unique
                 document.nodes[clone.id] = clone
                 document.nodeOrder.append(clone.id)
                 oldToNewMap[original.id] = clone.id
@@ -2390,6 +2709,8 @@ public final class CanvasViewModel: ObservableObject {
             selectedNodeIDs = newlyCreatedIDs
             selectedLinkIDs.removeAll()
             return newlyCreatedIDs
+        } else if let pbText = NSPasteboard.general.string(forType: .string), MapLanguage.isCertainlyMap(pbText), insertMap(fromText: pbText) != nil {
+            return selectedNodeIDs
         } else if let pbText = NSPasteboard.general.string(forType: .string), !pbText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             snapshot()
             let pos = targetPosition ?? viewportCenter(in: viewportSize)
@@ -2445,6 +2766,7 @@ public final class CanvasViewModel: ObservableObject {
         for id in selectionRoots {
             ContainmentEngine.translateHierarchy(rootID: id, delta: delta, in: &document)
         }
+        settleLinks()
     }
 
     // MARK: - VUE Commands: Arrange, Style, Find, Bulk Selection, Resources
@@ -2454,6 +2776,7 @@ public final class CanvasViewModel: ObservableObject {
         guard ArrangeEngine.roots(of: selectedNodeIDs, in: document).count >= 2 else { return }
         snapshot()
         ArrangeEngine.align(selectedNodeIDs, alignment, in: &document)
+        settleLinks()
     }
 
     /// Equal gaps between 3 or more selected nodes (VUE: Distribute Horizontally / Vertically).
@@ -2461,6 +2784,7 @@ public final class CanvasViewModel: ObservableObject {
         guard ArrangeEngine.roots(of: selectedNodeIDs, in: document).count >= 3 else { return }
         snapshot()
         ArrangeEngine.distribute(selectedNodeIDs, along: axis, in: &document)
+        settleLinks()
     }
 
     /// Lay the selected nodes out in a row or a column (VUE: Make Row / Make Column).
@@ -2468,6 +2792,7 @@ public final class CanvasViewModel: ObservableObject {
         guard ArrangeEngine.roots(of: selectedNodeIDs, in: document).count >= 2 else { return }
         snapshot()
         ArrangeEngine.arrange(selectedNodeIDs, as: axis, in: &document)
+        settleLinks()
     }
 
     /// Draw the selection above (front) or below (back) its siblings (VUE: Bring to Front / Send to Back).
@@ -2515,6 +2840,7 @@ public final class CanvasViewModel: ObservableObject {
             node.strokeColorHex = style.strokeColorHex
             node.textColorHex = style.textColorHex
             node.strokeWidth = style.strokeWidth
+            node.hasOwnLook = !node.tags.isEmpty
             document.nodes[id] = node
             fonts[id] = style.fontSize
         }
@@ -2550,7 +2876,9 @@ public final class CanvasViewModel: ObservableObject {
 
     /// Collapse or expand every container at once (VUE: Collapse All, ⌘K).
     public func setAllContainersCollapsed(_ collapsed: Bool) {
-        let ids = document.nodes.values.filter { $0.isContainer && !$0.childIDs.isEmpty && $0.isCollapsed != collapsed }.map(\.id)
+        // Outer boxes first and always in the same order: opening makes room, so the order matters
+        let ids = document.nodeOrder.filter { id in document.nodes[id].map { $0.isContainer && !$0.childIDs.isEmpty && $0.isCollapsed != collapsed } ?? false }
+            .sorted { ContainmentEngine.nestingDepth(of: $0, in: document) < ContainmentEngine.nestingDepth(of: $1, in: document) }
         guard !ids.isEmpty else { return }
         snapshot()
         for id in ids {
@@ -2632,51 +2960,52 @@ public final class CanvasViewModel: ObservableObject {
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
-    /// Dynamic Area-Based Minimum Zoom Calculation
-    /// If total area occupied by nodes at 100% is < 25% of viewport and bounds fit inside viewport:
-    ///   Zoom out is disabled and locked to 100% (1.0).
-    /// If concept map spans outside viewport or is larger:
-    ///   Zoom out is permitted down to scale where all nodes fit or rendered map area is >= 25% of viewport area.
+    /// Text drawn smaller than this on the screen cannot be seen as text any more.
+    static let smallestVisibleText: CGFloat = 3
+
+    /// How far one can zoom out. It stops at whichever comes first:
+    /// 1. the smallest text on the map would become invisible, or
+    /// 2. the whole map would cover less than a quarter of the screen.
+    /// 100 % is always reachable, and Fit to Screen always shows the whole map, however small its text gets.
     public func minimumZoomScale(viewportSize: CGSize? = nil) -> CGFloat {
-        guard let bounds = contentBoundingBox() else { return 1.0 }
+        max(quarterScreenZoom(viewportSize: viewportSize), invisibleTextZoom)
+    }
 
-        let vp = viewportSize ?? self.viewportSize
-        let vpW = max(300, vp.width)
-        let vpH = max(200, vp.height)
-        let viewportArea = vpW * vpH
+    /// Where the whole map covers a quarter of the screen. Part of a stretched map would still be outside the window
+    /// there, so it may shrink until all of it fits, with the margin of Fit to Screen.
+    private func quarterScreenZoom(viewportSize: CGSize? = nil) -> CGFloat {
+        guard let bounds = contentBoundingBox() else { return 1 }
+        let screen = viewportSize ?? self.viewportSize, w = max(300, screen.width), h = max(200, screen.height)
+        let mapW = max(50, bounds.width), mapH = max(40, bounds.height)
+        let quarter = sqrt(0.25 * w * h / (mapW * mapH)), whole = min(w / (mapW + 160), h / (mapH + 160))
+        return max(0.05, min(1, quarter, whole))
+    }
 
-        let mapW = max(50, bounds.width)
-        let mapH = max(40, bounds.height)
-        let mapAreaAt100 = mapW * mapH
-
-        let areaRatioAt100 = mapAreaAt100 / viewportArea
-
-        // Fit-scale limit to permit showing the entire map if it spans beyond the viewport
-        let fitScale = min(vpW / (mapW + 80), vpH / (mapH + 80))
-
-        if areaRatioAt100 < 0.25 {
-            // Map at 100% takes < 25% of viewport area
-            if mapW + 80 > vpW || mapH + 80 > vpH {
-                // Spans outside viewport: allow zooming out down to fitScale so all nodes are visible
-                return max(0.05, min(1.0, fitScale))
-            } else {
-                // Already fits inside viewport: lock zoom to 100%
-                return 1.0
-            }
+    private var invisibleTextZoom: CGFloat {
+        var smallest: CGFloat = cachedVisibleLinks.contains { !$0.link.label.isEmpty } ? 11 : .greatestFiniteMagnitude
+        for node in cachedExpandedContainers + cachedLeafAndCollapsedNodes {
+            smallest = min(smallest, node.fontSize)
+            if !node.isContainer, !node.isTextNote, !node.notes.isEmpty { smallest = min(smallest, 10) }
         }
+        return min(1, Self.smallestVisibleText / smallest)
+    }
 
-        // Map at 100% takes >= 25% of viewport area:
-        // Area-based limit: renderedArea(scale) = mapAreaAt100 * scale^2 >= 0.25 * viewportArea
-        let areaBasedMin = sqrt(0.25 / areaRatioAt100)
-        let targetMin = min(areaBasedMin, fitScale)
-
-        return max(0.05, min(1.0, targetMin))
+    /// Why zooming out stops here, in one sentence.
+    public var zoomOutLimitReason: String {
+        if document.nodes.isEmpty { return "Nothing to zoom out from yet." }
+        return invisibleTextZoom > quarterScreenZoom() ? "Any smaller, and the smallest text is invisible. ⌘1 shows the whole map." : "The whole map fits and fills a quarter of the screen or less."
     }
 
     public func setZoomScale(_ targetScale: CGFloat, anchorScreenPoint: CGPoint? = nil) {
         let oldScale = zoomScale
-        let minScale = minimumZoomScale()
+        // Fit to Screen may have gone a little below the limit; zooming out from there must not zoom in
+        let minScale = min(minimumZoomScale(), oldScale)
         let clampedScale = max(minScale, min(4.0, targetScale))
+        if targetScale < minScale - 0.001 {
+            tell((document.nodes.isEmpty ? "" : "Smallest zoom, \(Int(round(minScale * 100)))%. ") + zoomOutLimitReason)
+        } else if targetScale > 4.001 {
+            tell("Largest zoom: 400%.")
+        }
         guard clampedScale != oldScale else { return }
 
         let anchor = anchorScreenPoint ?? CGPoint(x: viewportSize.width / 2.0, y: viewportSize.height / 2.0)

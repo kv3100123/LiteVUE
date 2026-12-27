@@ -1,24 +1,24 @@
 ---
 title: "LiteVUE Publication Kit"
 abstract: "Everything about releasing and sharing LiteVUE: current readiness, how to share it today, how to publish it properly, licensing and branding, and the release checklist."
-date: 2026-11-29
+date: 2026-12-27
 status: "active"
 ---
 
 # LiteVUE Publication Kit
 
-## Where things stand (2026-11-29)
+## Where things stand (2026-12-27)
 
 | Area | State |
 | :--- | :--- |
-| Build | Universal app (Apple Silicon + Intel), macOS 14 or later, 2.3 MB zip |
-| Quality | 698 automated checks pass; app checked by hand (open, create, undo, menus) |
+| Build | Universal app (Apple Silicon + Intel), macOS 14 or later, ≈5 MB download |
+| Quality | 1,270 automated checks and the UI harness pass |
 | Signing | Ad-hoc only: other Macs show a Gatekeeper warning on first open |
-| Branding / license | Undecided: the name and icon come from Tufts VUE, and LiteVUE has no license yet |
-| Repository | `origin` still points at the upstream `VUE/VUE` repository, which you cannot push to |
+| Branding / license | Own icon, Apache-2.0 (`LICENSE`), heritage and non-affiliation in `NOTICE` |
+| Repository | Public: [kv3100123/LiteVUE](https://github.com/kv3100123/LiteVUE), latest pre-release `v2.0.0-beta.1`. It has its own short history; the working folder's `origin` is still upstream `VUE/VUE` and is never pushed to |
 
 **Share with a few people today:** follow [SHARING_GUIDE.md §1](SHARING_GUIDE.md#1-share-with-friends-and-testers-today-free).
-**Publish to the public:** settle the decisions in [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) first.
+**Publish to the public:** follow [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md).
 
 ## Files
 

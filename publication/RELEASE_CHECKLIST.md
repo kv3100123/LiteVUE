@@ -1,7 +1,7 @@
 ---
 title: "LiteVUE Release Checklist"
 abstract: "Decisions to settle once, then the steps for every release: test, build, sign, notarize, verify, upload."
-date: 2026-11-29
+date: 2026-12-27
 status: "active"
 ---
 
@@ -34,5 +34,7 @@ status: "active"
    ```
 6. [ ] Smoke test on a second Mac (or a new macOS user account): unzip, first open, double-click a `.lvue`,
        import a `.vue`, create/undo/save, export PNG and PDF, Help ▸ Open Complete Offline User Guide.
-7. [ ] Upload `dist/LiteVUE-<version>-macOS.zip` + `.sha256`; write release notes (what changed, minimum macOS 14).
-8. [ ] Tag the release in git (`git tag v<version>`) once you have your own repository.
+7. [ ] Write the release notes (what changed, minimum macOS 14).
+8. [ ] Update the public repository: clone `kv3100123/LiteVUE`, copy the tracked files over it except `VUE2/`, `.ai/` and
+       `maps/` (keep its own `.gitignore`), look through `git diff` for private paths, run the tests in the clone, commit, push.
+9. [ ] Tag the release there (`v<version>`) and attach the `.dmg`, `.zip` and both `.sha256` files.

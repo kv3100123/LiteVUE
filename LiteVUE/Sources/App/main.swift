@@ -145,6 +145,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         autoLayoutItem.keyEquivalentModifierMask = [.command, .shift]
         autoLayoutItem.target = self
         editMenu.addItem(autoLayoutItem)
+        for (title, command) in [("Auto-Layout Whole Map", "layoutMap")] {
+            let item = NSMenuItem(title: title, action: #selector(commandAction(_:)), keyEquivalent: "")
+            item.representedObject = command
+            item.target = self
+            editMenu.addItem(item)
+        }
         let fontUpItem = NSMenuItem(title: "Bigger Font Level", action: #selector(fontLevelUpAction), keyEquivalent: "]")
         fontUpItem.target = self
         editMenu.addItem(fontUpItem)
@@ -179,6 +185,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         editMenu.addItem(findItem)
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
+
+        // AI menu: maps as text, and what an AI changed
+        let aiMenuItem = NSMenuItem()
+        let aiMenu = NSMenu(title: "AI")
+        for (title, command) in [("Copy Map as Text", "copyMapText"), ("Update Map from Text", "updateMapText"), ("Paste Text as Map", "pasteMapText"), ("-", ""),
+                                 ("Mark or Unmark Selection (M)", "mark"), ("Step Through Changes and Marks", "review"), ("-", ""), ("Export Guide for AI…", "exportGuide")] {
+            if title == "-" { aiMenu.addItem(NSMenuItem.separator()); continue }
+            let item = NSMenuItem(title: title, action: #selector(commandAction(_:)), keyEquivalent: "")
+            item.representedObject = command
+            item.target = self
+            aiMenu.addItem(item)
+        }
+        aiMenuItem.submenu = aiMenu
 
         // 4. Tools Menu (Single keys handled directly on canvas without stealing text input)
         let toolsMenuItem = NSMenuItem()
@@ -283,6 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         viewMenu.addItem(fullScreenItem)
         viewMenuItem.submenu = viewMenu
         mainMenu.addItem(viewMenuItem)
+        mainMenu.addItem(aiMenuItem)
 
         // 6. Window Menu (standard macOS: ⌘M minimize, Zoom, Bring All to Front)
         let windowMenuItem = NSMenuItem()
@@ -516,6 +536,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             showQuickManual()
         }
     }
+}
+
+// `LiteVUE draw map.txt map.png` and friends: used by AIs and scripts, no window (see Engine/MapCommand.swift)
+if let result = MapCommand.run(Array(CommandLine.arguments.dropFirst())) {
+    print(result.output)
+    exit(result.ok ? 0 : 1)
 }
 
 let app = NSApplication.shared

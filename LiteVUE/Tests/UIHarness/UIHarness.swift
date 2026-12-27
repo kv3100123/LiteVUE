@@ -659,6 +659,106 @@ enum HitKind { case resize, resizeOther, move, none }
 
 // MARK: - Double-click guard (quick drags must not read as a double-click)
 
+/// The round handle of a loop, pressed and dragged on the real canvas.
+@MainActor func loopChecks(_ stage: Stage) {
+    currentGroup = "Loops"
+    for zoom in [1.0, 0.6, 1.6] as [CGFloat] {
+        let vm = CanvasViewModel()
+        vm.document = DocumentModel(title: "Loops")
+        let box = vm.addNode(at: CGPoint(x: 0, y: 0), label: "Shop", width: 300, height: 180, isContainer: true)
+        let till = vm.addNode(at: CGPoint(x: -70, y: 20), label: "Till", width: 84, height: 40)
+        ContainmentEngine.dockNode(childID: till, into: box, in: &vm.document)
+        let link = LinkModel(label: "", sourceNodeID: till, targetNodeID: box)
+        vm.document.links[link.id] = link
+        vm.document.linkOrder.append(link.id)
+        stage.load(vm)
+        vm.zoomScale = zoom // directly: such a small map cannot be zoomed out by hand
+        vm.panOffset = CGPoint(x: Stage.size.width / 2, y: Stage.size.height / 2)
+        vm.selectLink(link.id, exclusive: true)
+        stage.pump(0.2)
+        func shape() -> LinkGeometry { vm.displayedGeometry(of: vm.document.links[link.id]!)! }
+        let r = vm.document.nodes[box]!.effectiveRect
+        for (place, side) in [(CGPoint(x: r.maxX + 40, y: 30), LoopSide.right), (CGPoint(x: -40, y: r.maxY + 45), .bottom), (CGPoint(x: r.minX - 35, y: 10), .left)] {
+            let from = shape().curvatureHandlePoint(displayLabel: "+ Label"), turn = shape().midPoint
+            stage.drag(from: vm.canvasToScreen(point: from), by: CGPoint(x: (place.x - turn.x) * zoom, y: (place.y - turn.y) * zoom), steps: 8)
+            let now = shape()
+            check(vm.document.links[link.id]!.loop?.side == side && now.midPoint.distance(to: place) < 3, "zoom \(zoom): the loop follows the pointer to \(side): \(now.midPoint), expected \(place)")
+            check(vm.selectedLinkIDs == [link.id] && vm.document.nodes[box]!.effectiveRect == r, "zoom \(zoom): the link stays selected and the box where it was")
+        }
+        vm.undo(); vm.undo(); vm.undo()
+        check(vm.document.links[link.id]!.loop == nil, "zoom \(zoom): three drags are three undo steps")
+    }
+}
+
+/// The handles of a selected link answer also where a unit covers the middle of the line.
+@MainActor func coveredHandleChecks(_ stage: Stage) {
+    currentGroup = "Covered handle"
+    for zoom in [1.0, 0.6, 1.6] as [CGFloat] {
+        let vm = CanvasViewModel()
+        vm.document = DocumentModel(title: "Covered")
+        let a = vm.addNode(at: CGPoint(x: -240, y: 0), label: "A", width: 80, height: 50)
+        let b = vm.addNode(at: CGPoint(x: 240, y: 0), label: "B", width: 80, height: 50)
+        let note = vm.addTextbox(at: CGPoint(x: 0, y: 0), text: "A note that lies over the middle of the line", width: 180, height: 130)
+        let link = LinkModel(label: "", sourceNodeID: a, targetNodeID: b)
+        vm.document.links[link.id] = link
+        vm.document.linkOrder.append(link.id)
+        stage.load(vm)
+        vm.zoomScale = zoom
+        vm.panOffset = CGPoint(x: Stage.size.width / 2, y: Stage.size.height / 2)
+        vm.selectLink(link.id, exclusive: true)
+        stage.pump(0.2)
+        func shape() -> LinkGeometry { vm.displayedGeometry(of: vm.document.links[link.id]!)! }
+        let place = vm.document.nodes[note]!.effectiveRect
+        let before = shape().midPoint
+        stage.drag(from: vm.canvasToScreen(point: shape().curvatureHandlePoint(displayLabel: "+ Label")), by: CGPoint(x: 0, y: 90 * zoom), steps: 8)
+        check(abs(shape().midPoint.y - before.y - 90) < 8, "zoom \(zoom): the round handle bends a line under a note: \(shape().midPoint)")
+        check(vm.document.links[link.id]!.isCurvatureManual && vm.selectedLinkIDs == [link.id], "zoom \(zoom): the curve counts as shaped by hand, the link stays selected")
+        check(vm.document.nodes[note]!.effectiveRect == place && vm.selectedNodeIDs.isEmpty, "zoom \(zoom): the note is neither moved nor selected")
+        vm.undo()
+        check(shape().midPoint == before, "zoom \(zoom): one undo step")
+        vm.selectLink(link.id, exclusive: true)
+        stage.pump(0.6)
+        let words = vm.canvasToScreen(point: shape().labelPoint)
+        stage.send(.leftMouseDown, words); stage.send(.leftMouseUp, words)
+        stage.pump(0.3)
+        check(vm.editingLinkID == link.id && vm.selectedLinkIDs == [link.id], "zoom \(zoom): “+ Label” over a note starts the words of the link")
+        vm.editingLinkID = nil
+        stage.pump(0.6)
+        let far = vm.canvasToScreen(point: CGPoint(x: -75, y: 50))
+        stage.send(.leftMouseDown, far); stage.send(.leftMouseUp, far)
+        stage.pump(0.3)
+        check(vm.selectedNodeIDs == [note], "zoom \(zoom): a click beside the handles still selects the note")
+    }
+}
+
+/// A unit dropped on a line: the line finds a new way when the mouse is released, in the same undo step.
+@MainActor func settleChecks(_ stage: Stage) {
+    currentGroup = "Lines settle"
+    for zoom in [1.0, 0.6] as [CGFloat] {
+        let vm = CanvasViewModel()
+        vm.document = DocumentModel(title: "Settle")
+        let a = vm.addNode(at: CGPoint(x: -260, y: 0), label: "A", width: 80, height: 50)
+        let b = vm.addNode(at: CGPoint(x: 260, y: 0), label: "B", width: 80, height: 50)
+        let mover = vm.addNode(at: CGPoint(x: 0, y: 160), label: "Mover", width: 120, height: 60)
+        let link = LinkModel(label: "", sourceNodeID: a, targetNodeID: b)
+        vm.document.links[link.id] = link
+        vm.document.linkOrder.append(link.id)
+        vm.clearSelection()
+        stage.load(vm)
+        vm.zoomScale = zoom
+        vm.panOffset = CGPoint(x: Stage.size.width / 2, y: Stage.size.height / 2)
+        stage.pump(0.2)
+        let before = vm.document
+        stage.drag(from: vm.canvasToScreen(point: CGPoint(x: 0, y: 160)), by: CGPoint(x: 0, y: -160 * zoom), steps: 10)
+        stage.pump(0.2)
+        let rect = vm.document.nodes[mover]!.effectiveRect, curve = vm.displayedGeometry(of: vm.document.links[link.id]!)!.bezier
+        check(abs(rect.midY) < 4, "zoom \(zoom): the unit was dropped on the line (\(rect))")
+        check(!(0...60).contains { rect.contains(curve.point(at: CGFloat($0) / 60)) }, "zoom \(zoom): the line goes around it after letting go")
+        vm.undo()
+        check(vm.document == before, "zoom \(zoom): one undo step brings back the unit and the line")
+    }
+}
+
 @MainActor func doubleClickChecks(_ stage: Stage) {
     currentGroup = "Double-click guard"
     func trial(_ label: String, expectNode: Bool, _ body: (CanvasViewModel, CGPoint) -> Void) {
@@ -788,7 +888,14 @@ struct UIHarness {
         if only == nil || only!.contains("levels") {
             levelMoves(stage, outDir: sheetDir)
         }
-        if only == nil {
+        if only == nil || only!.contains("loops") {
+            loopChecks(stage)
+        }
+        if only == nil || only!.contains("handles") {
+            coveredHandleChecks(stage)
+            settleChecks(stage)
+        }
+        if only == nil || only!.contains("double click") {
             doubleClickChecks(stage)
         }
 

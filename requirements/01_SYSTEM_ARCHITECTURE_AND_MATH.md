@@ -109,15 +109,13 @@ $$\lambda = \frac{(p_x - C_x)(q_y - p_y) - (p_y - C_y)(q_x - p_x)}{D}, \quad D =
    $$\mathbf{P}'_{\text{pan}} = \mathbf{A} - \mathbf{C}_{\text{canvas}} \times s_{\text{new}}$$
    Ensures the canvas point directly under the anchor remains pinned on screen without spatial drift.
 
-2. **Area-Based Minimum Zoom Bound**:
-   Let the concept map bounding envelope have dimensions $W_{\text{map}} \times H_{\text{map}}$ with $\text{Area}_{\text{map}} = W_{\text{map}} \times H_{\text{map}}$, and let the viewport area be $\text{Area}_{\text{vp}} = W_{\text{vp}} \times H_{\text{vp}}$.
-   $$\text{AreaRatio}_{100} = \frac{\text{Area}_{\text{map}}}{\text{Area}_{\text{vp}}}$$
-   - **Small Concept Maps ($\text{AreaRatio}_{100} < 0.25$ or empty canvas)**:
-     $$s_{\min} = 1.0 \quad (\text{Zoom out disabled at } 100\%)$$
-   - **Large Concept Maps ($\text{AreaRatio}_{100} \ge 0.25$)**:
-     $$s_{\text{area}} = \sqrt{\frac{0.25}{\text{AreaRatio}_{100}}}, \quad s_{\text{fit}} = \min\left(\frac{W_{\text{vp}}}{W_{\text{map}} + 80}, \ \frac{H_{\text{vp}}}{H_{\text{map}} + 80}\right)$$
-     $$s_{\min} = \max\left(0.15, \ \min\left(1.0, \ \min(s_{\text{area}}, s_{\text{fit}})\right)\right)$$
-   Guarantees that zoomed-out concept maps occupy at least $25\%$ of the viewport screen area.
+2. **Smallest zoom** (`CanvasViewModel.minimumZoomScale`): zooming out stops at whichever comes first.
+   - **Invisible text**: the smallest text on the map would be drawn below 3 pt (`smallestVisibleText`): $s_{\text{text}} = 3 / f_{\min}$. $f_{\min}$ covers unit titles, notes (10 pt) and link words (11 pt) that are not hidden in closed boxes.
+   - **A quarter of the screen**: the whole map would cover less than 25 % of the screen: $s_{\text{quarter}} = \sqrt{0.25 \, W_{\text{vp}} H_{\text{vp}} / (W_{\text{map}} H_{\text{map}})}$. A stretched map may shrink further, until all of it fits: $s_{\text{fit}} = \min(W_{\text{vp}} / (W_{\text{map}} + 160), H_{\text{vp}} / (H_{\text{map}} + 160))$.
+
+   $$s_{\min} = \max\left(s_{\text{text}}, \ \min(1, \ s_{\text{quarter}}, \ s_{\text{fit}})\right) \le 1$$
+
+   100 % is always reachable. **Fit to Screen** always shows the whole map, even below $s_{\min}$; from there one can only zoom in.
 
 ---
 

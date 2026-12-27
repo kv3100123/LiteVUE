@@ -44,4 +44,4 @@ Defines aesthetic design tokens, authentic Tufts VUE plain academic color palett
 ### 5. Liquid Glassmorphism & Visual Polish
 * **Translucent Materials**: Toolbar and inspector use macOS `ultraThinMaterial` with frosted blurs.
 * **Optical Sheen**: Subtle inner white hairline stroke (`Color.white.opacity(0.2)`) simulates glass reflection.
-* **Selection Halo**: Active concepts glow with smooth blue spring drop shadow (`radius: 12, opacity: 0.55`).
+* **Selection Glow** (`Views/SelectionGlowView.swift`): a light gap, a blue ring and one blur, on a layer under the links so arrow tips stay visible. Strength follows how busy it is around the unit: other visible units and links within 70, full strength from 14 (`Readability.crowding`). Counted when the selection changes and when an edit ends, never while dragging, panning or zooming. Zooming out never makes it smaller on screen.

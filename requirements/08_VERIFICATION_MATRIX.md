@@ -2,9 +2,9 @@
 
 ---
 
-### 1. Physical Verification Matrix (940 / 940 Checks Passing, 2026-11-30)
+### 1. Physical Verification Matrix (1,270 / 1,270 Checks Passing, 2026-12-27)
 
-The verification harness (`./LiteVUE/compile_tests.sh`) runs 940 assertions across 56 domains (domains 51–56 are listed in the suite itself; 56 = resize handles at every level, double-click rule). The UI harness (below) covers the Views layer, which this suite does not compile:
+The verification harness (`./LiteVUE/compile_tests.sh`) runs 1,270 assertions across 74 domains (domains 51–74 are listed in the suite itself; 56 = resize handles at every level, double-click rule; 59–63 = map language, saved round trip, Mermaid, auto-layout, looks and command line; 64–66 = closed boxes and link highlight, updating a map from text, overview and crowding). The UI harness (below) covers the Views layer, which this suite does not compile:
 
 | # | Test Domain | Verified Invariant | Status |
 | :---: | :--- | :--- | :---: |
@@ -57,6 +57,11 @@ The verification harness (`./LiteVUE/compile_tests.sh`) runs 940 assertions acro
 | **47** | Universal Recursive Nesting | Mouse-driven drop targeting (8pt margin), innermost depth dominance, 0.65 drag opacity | **PASS** |
 | **48** | Container Dividers & Shelf Marquee | Unpadded text measurement, divider Y placement, text note shelf marquee, concept hairline divider | **PASS** |
 | **56** | Resize Handles at Every Level | ±9 screen-pt hit square at 3 zooms, corner-wins overlap, double-click rule, every handle on a leaf at depth 0–3, box shrink keeps opposite edges, nearest-side push off a sibling box | **PASS** |
+| **70** | Arrow Distance | 16 arrows at one unit, all outlines, order kept, hand-shaped curves fixed, no jumps, drag equals full rebuild | **PASS** |
+| **71** | Better Ways | Around units, bows, titles, same map same way, files, handle keeps the form, new links | **PASS** |
+| **72** | Settling After a Move | Only on release, one undo step, other lines untouched, whole boxes, arrow keys | **PASS** |
+| **73** | Hidden Parts & Speed | Same curve, edges, overlapping units, dark units, export; 400 units with 1,200 lines | **PASS** |
+| **74** | Tangled Maps Fit the Screen | Seven and twelve boxes nearly all linked, closed and open: screen shape, no overlap, links clear, same drawing; ordered maps keep their order | **PASS** |
 
 #### UI Harness (`./LiteVUE/Tests/UIHarness/run_ui_harness.sh [label]`, ≈9 min)
 Real `CanvasView` in an off-screen window, driven by synthetic press/drag/release events dispatched the way `NSWindow` does; model checks after every gesture; screenshots and hit maps in `LiteVUE/build/ui-harness/<label>/`. Never launches the app; autosave is redirected (`CanvasViewModel.autosaveDirectoryOverride`).

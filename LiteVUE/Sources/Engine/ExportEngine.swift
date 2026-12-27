@@ -25,13 +25,10 @@ public struct ExportEngine {
         }
 
         // Also account for curved links and control points so wide curves are fully captured
-        for linkID in document.linkOrder {
-            guard let link = document.links[linkID] else { continue }
-            let srcID = ContainmentEngine.visibleAncestor(for: link.sourceNodeID, in: document)
-            let dstID = ContainmentEngine.visibleAncestor(for: link.targetNodeID, in: document)
-            if srcID == dstID { continue }
-            guard let src = document.nodes[srcID], let dst = document.nodes[dstID] else { continue }
-            let geometry = LinkGeometry(link: link, source: src, target: dst)
+        for item in ContainmentEngine.visibleLinks(in: document) {
+            guard let src = document.nodes[item.sourceID], let dst = document.nodes[item.targetID] else { continue }
+            let link = item.link
+            let geometry = LinkGeometry(item, source: src, target: dst)
             let curve = geometry.bezier
 
             minX = min(minX, curve.p0.x, curve.p3.x, curve.p1.x, curve.p2.x)
@@ -40,7 +37,7 @@ public struct ExportEngine {
             maxY = max(maxY, curve.p0.y, curve.p3.y, curve.p1.y, curve.p2.y)
 
             if !link.label.isEmpty {
-                let labelRect = GeometryMath.linkLabelRect(center: geometry.labelPoint, label: link.label)
+                let labelRect = geometry.labelRect(for: link.label)
                 minX = min(minX, labelRect.minX)
                 minY = min(minY, labelRect.minY)
                 maxX = max(maxX, labelRect.maxX)
@@ -168,15 +165,12 @@ public struct ExportEngine {
         }
 
         // Layer 2: Draw Links in document.linkOrder (Splines, arrowheads & labels on top of container backgrounds)
-        for linkID in document.linkOrder {
-            guard let link = document.links[linkID] else { continue }
-            let srcID = ContainmentEngine.visibleAncestor(for: link.sourceNodeID, in: document)
-            let dstID = ContainmentEngine.visibleAncestor(for: link.targetNodeID, in: document)
-            if srcID == dstID { continue }
-            guard let src = document.nodes[srcID],
-                  let dst = document.nodes[dstID] else { continue }
+        let lines = HiddenLines.visibleLinks(in: document)
+        for item in lines {
+            guard let src = document.nodes[item.sourceID], let dst = document.nodes[item.targetID] else { continue }
+            let link = item.link
 
-            let geometry = LinkGeometry(link: link, source: src, target: dst)
+            let geometry = LinkGeometry(item, source: src, target: dst)
             let bezier = geometry.bezier
             let startP = geometry.start
             let endP = geometry.end
@@ -202,13 +196,36 @@ public struct ExportEngine {
 
             // Draw Pinned Label Pill (360° rotationally-invariant Golden Ratio position)
             if !link.label.isEmpty {
-                drawLabelPill(text: link.label, center: geometry.labelPoint, in: context)
+                drawLabelPill(text: link.label, center: geometry.labelPoint, fontSize: geometry.labelFontSize, in: context)
             }
         }
 
         // Layer 3: Draw Leaf Nodes & Collapsed Containers (Rendered on top of links)
         for n in orderedNodes.filter({ !$0.isContainer || $0.isCollapsed }) {
             drawNode(n, in: context)
+        }
+
+        // Layer 4: where a unit lies over a line, the line shows through
+        for item in lines where !item.hidden.isEmpty {
+            guard let source = document.nodes[item.sourceID], let target = document.nodes[item.targetID] else { continue }
+            let curve = LinkGeometry(item, source: source, target: target).bezier, width = item.link.strokeWidth
+            let color = NSColor(hex: item.link.strokeColorHex) ?? NSColor(calibratedRed: 0.60, green: 0.68, blue: 0.80, alpha: 0.85)
+            for hidden in item.hidden {
+                let part = curve.part(hidden.range), color = hidden.isOnDark ? NSColor(hex: HiddenLineStyle.colorOnDark) ?? color : color
+                func stroke(_ color: NSColor, _ width: CGFloat) {
+                    context.setStrokeColor(color.cgColor)
+                    context.setLineWidth(width)
+                    context.beginPath()
+                    context.move(to: part.p0)
+                    context.addCurve(to: part.p3, control1: part.p1, control2: part.p2)
+                    context.strokePath()
+                }
+                stroke(color.withAlphaComponent(HiddenLineStyle.opacity), width * HiddenLineStyle.width)
+                context.saveGState()
+                context.setLineDash(phase: 0, lengths: [HiddenLineStyle.dash, HiddenLineStyle.dash])
+                stroke(color, width * HiddenLineStyle.dotWidth)
+                context.restoreGState()
+            }
         }
     }
 
@@ -235,8 +252,8 @@ public struct ExportEngine {
         context.fillPath()
     }
 
-    private static func drawLabelPill(text: String, center: CGPoint, in context: CGContext) {
-        let font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+    private static func drawLabelPill(text: String, center: CGPoint, fontSize: CGFloat, in context: CGContext) {
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold), k = fontSize / 11 // same size as on the canvas
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .center
         let attrs: [NSAttributedString.Key: Any] = [
@@ -247,10 +264,10 @@ public struct ExportEngine {
         let str = NSAttributedString(string: text, attributes: attrs)
         let bounds = str.boundingRect(with: CGSize(width: 480, height: 1000), options: [.usesLineFragmentOrigin, .usesFontLeading])
         let pillRect = CGRect(
-            x: center.x - bounds.width / 2.0 - 8,
-            y: center.y - bounds.height / 2.0 - 4,
-            width: bounds.width + 16,
-            height: bounds.height + 8
+            x: center.x - bounds.width / 2.0 - 12 * k,
+            y: center.y - bounds.height / 2.0 - 5 * k,
+            width: bounds.width + 24 * k,
+            height: bounds.height + 10 * k
         )
 
         // Pill background
@@ -281,12 +298,12 @@ public struct ExportEngine {
         NSGraphicsContext.current = old
     }
 
-    private static func drawChildCountBadge(count: Int, in rect: CGRect, headerH: CGFloat, context: CGContext) {
+    private static func drawChildCountBadge(count: Int, in rect: CGRect, headerH: CGFloat, color: NSColor = .secondaryLabelColor, context: CGContext) {
         let badgeText = "\(count)"
         let badgeFont = NSFont.monospacedSystemFont(ofSize: 9.5, weight: .bold)
         let badgeAttrs: [NSAttributedString.Key: Any] = [
             .font: badgeFont,
-            .foregroundColor: NSColor.secondaryLabelColor
+            .foregroundColor: color
         ]
         let badgeStr = NSAttributedString(string: badgeText, attributes: badgeAttrs)
         let bSize = badgeStr.size()
@@ -296,7 +313,7 @@ public struct ExportEngine {
             width: bSize.width + 10.0,
             height: bSize.height + 4.0
         )
-        context.setFillColor(CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.06))
+        context.setFillColor(color.withAlphaComponent(0.12).cgColor)
         let badgePath = CGPath(roundedRect: badgePillRect, cornerWidth: badgePillRect.height / 2.0, cornerHeight: badgePillRect.height / 2.0, transform: nil)
         context.addPath(badgePath)
         context.fillPath()
@@ -381,7 +398,7 @@ public struct ExportEngine {
 
         // 1. Concept Container Header Bar, Title & Badge
         if node.isContainer && !node.isCollapsed && !isTextNote {
-            let headerH = LayoutConstants.containerHeaderHeight
+            let headerH = ContainmentEngine.headerBandHeight(for: node) // the band drawn above, so the title sits in its middle
 
             // Header Title
             let textColor = NSColor(hex: node.textColorHex) ?? NSColor(calibratedRed: 0.12, green: 0.16, blue: 0.24, alpha: 1.0)
@@ -397,7 +414,7 @@ public struct ExportEngine {
             let str = NSAttributedString(string: node.label, attributes: attrs)
             let badgeReserve: CGFloat = node.childIDs.isEmpty ? 16.0 : 48.0
             let titleW = max(20.0, rect.width - 24.0 - badgeReserve)
-            let titleH = font.pointSize * 1.3
+            let titleH = str.boundingRect(with: CGSize(width: titleW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading]).height
             let titleRect = CGRect(
                 x: rect.minX + 12.0,
                 y: rect.minY + (headerH - titleH) / 2.0,
@@ -411,7 +428,7 @@ public struct ExportEngine {
 
             // Child Count Badge (Option C: clean minimal count pill)
             if !node.childIDs.isEmpty {
-                drawChildCountBadge(count: node.childIDs.count, in: rect, headerH: headerH, context: context)
+                drawChildCountBadge(count: node.childIDs.count, in: rect, headerH: headerH, color: textColor.withAlphaComponent(0.75), context: context)
             }
 
             // No hairline: the edge of the colored header band (drawn with the fill) separates header from body
@@ -523,9 +540,12 @@ public struct ExportEngine {
         let measured = attrStr.boundingRect(with: CGSize(width: maxW, height: .greatestFiniteMagnitude), options: options)
         let textH = ceil(measured.height)
 
+        // Label and note are centered as one block, as on the canvas
+        let noteH = node.notes.isEmpty ? 0 : ceil(NSAttributedString(string: node.notes, attributes: [.font: NSFont.systemFont(ofSize: 10)])
+            .boundingRect(with: CGSize(width: maxW, height: .greatestFiniteMagnitude), options: options).height) + 2.0
         let textY: CGFloat
-        if textH < rect.height - 8.0 {
-            textY = rect.midY - textH / 2.0
+        if textH + noteH < rect.height - 8.0 {
+            textY = rect.midY - (textH + noteH) / 2.0
         } else {
             textY = rect.minY + 4.0
         }

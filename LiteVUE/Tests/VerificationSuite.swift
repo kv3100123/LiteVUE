@@ -936,7 +936,7 @@ struct VerificationSuite {
         // --- 28. Full Container Domain Enclosure, Sibling Exclusion & Reduced Padding ---
         print("\n--- Testing 28: Full Container Domain Enclosure, Sibling Exclusion & Reduced Margins ---")
         assertTest(LayoutConstants.containerPadding == 12.0, "Container padding is reduced to 12.0 pt")
-        assertTest(LayoutConstants.containerHeaderHeight == 28.0, "Container header height is neat 28.0 pt")
+        assertTest(LayoutConstants.containerHeaderHeight == 22.0, "Smallest container title band is 22 pt")
 
         // 28.1 Clamping node fully inside assigned container content domain
         var encloseDoc = DocumentModel()
@@ -3625,29 +3625,14 @@ struct VerificationSuite {
 
             let outer = vm.document.nodes[outerID]!
             let leaf = vm.document.nodes[leafID]!
-            let outerHeaderBottom = outer.effectiveRect.minY + ContainmentEngine.headerBandHeight(for: outer)
 
-            // 1. Nested descendant -> Enclosing ancestor: attaches to top of leaf and bottom of ancestor's header (never bottom outer wall)
-            let upLink = LinkModel(label: "", sourceNodeID: leafID, targetNodeID: outerID)
-            let upGeom = LinkGeometry(link: upLink, source: leaf, target: outer)
-            assertTest(abs(upGeom.end.y - outerHeaderBottom) < 0.5, "Child->Container link anchors on container header bottom (\(upGeom.end.y) vs \(outerHeaderBottom))")
-            assertTest(abs(upGeom.start.y - leaf.effectiveRect.minY) < 0.5, "Child->Container link leaves child from its top edge")
-            assertTest(upGeom.end.y < upGeom.start.y, "Child->Container link travels upward to header, never downward through child to outer bottom wall")
+            // A unit and a box around it: a loop outside the box (more in domain 69)
+            let up = LinkGeometry(link: LinkModel(label: "", sourceNodeID: leafID, targetNodeID: outerID), source: leaf, target: outer)
+            let down = LinkGeometry(link: LinkModel(label: "", sourceNodeID: outerID, targetNodeID: leafID), source: outer, target: leaf)
+            assertTest(up.isLoop && abs(up.end.y - outer.effectiveRect.maxY) < 0.5 && abs(up.start.y - leaf.effectiveRect.maxY) < 1.5 && up.midPoint.y > outer.effectiveRect.maxY + 20, "Unit -> box: out of the unit and back to the nearest edge of the box, two levels up (\(up.start) → \(up.end))")
+            assertTest(down.isLoop && down.start == up.end && down.end == up.start, "Box -> unit is the same loop with the arrow at the unit")
 
-            // 2. Reversed direction: Enclosing ancestor -> Nested descendant
-            let downLink = LinkModel(label: "", sourceNodeID: outerID, targetNodeID: leafID)
-            let downGeom = LinkGeometry(link: downLink, source: outer, target: leaf)
-            assertTest(abs(downGeom.start.y - outerHeaderBottom) < 0.5, "Container->Child link starts on container header bottom")
-            assertTest(abs(downGeom.end.y - leaf.effectiveRect.minY) < 0.5, "Container->Child link arrives at child top edge")
-
-            // 3. Curved multi-link bundle between child and enclosing ancestor stays anchored on header bottom
-            let curvedUp = LinkModel(label: "", sourceNodeID: leafID, targetNodeID: outerID, curvatureOffset: 35)
-            let curvedGeom = LinkGeometry(link: curvedUp, source: leaf, target: outer)
-            assertTest(abs(curvedGeom.end.y - outerHeaderBottom) < 0.5, "Curved Child->Container link stays anchored on container header bottom")
-            assertTest(curvedGeom.end.x >= outer.effectiveRect.minX + 17.5 && curvedGeom.end.x <= outer.effectiveRect.maxX - 17.5,
-                       "Curved Child->Container header anchor stays within container header bounds")
-
-            // 4. Short 1-line text note container has no dead zone below its visible hairline divider
+            // Short 1-line text note container has no dead zone below its visible hairline divider
             let shortNoteID = vm.addTextbox(at: CGPoint(x: 800, y: 100), text: "Note")
             let shortNoteBefore = vm.document.nodes[shortNoteID]!
             // Drop child near the top edge of the note to verify the ceiling sits right below the visible divider
@@ -3660,6 +3645,11 @@ struct VerificationSuite {
             assertTest(abs(noteChild.y - expectedCeiling) < 1.0 && noteChild.y <= shortNote.y + 46.0,
                        "Child inside 1-line Note can sit cleanly right below the divider (\(noteChild.y) == \(expectedCeiling))")
         }
+
+        runMapLanguageTests(assertTest) // domains 59–63, in MapLanguageTests.swift
+        runMapUpdateTests(assertTest) // domains 64–67, in MapUpdateTests.swift
+        runLinkLineTests(assertTest) // domains 68–69, in LinkLineTests.swift
+        runLinkWayTests(assertTest) // domains 70–73, in LinkWayTests.swift
 
         print("\n==================================================")
         print("Verification Results: \(passed) Passed, \(failed) Failed")

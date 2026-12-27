@@ -201,6 +201,7 @@ private struct PresentationMapLayer: View, Animatable {
             ForEach(viewModel.cachedVisibleLinks) { item in
                 LinkView(
                     link: item.link,
+                    ends: item.ends,
                     sourceNode: viewModel.document.nodes[item.sourceID],
                     targetNode: viewModel.document.nodes[item.targetID],
                     isSelected: false,
@@ -212,6 +213,14 @@ private struct PresentationMapLayer: View, Animatable {
             }
             ForEach(viewModel.cachedLeafAndCollapsedNodes) { node in
                 nodeView(node)
+            }
+            ForEach(viewModel.cachedVisibleLinks.filter { !$0.hidden.isEmpty }) { item in
+                if let source = viewModel.document.nodes[item.sourceID], let target = viewModel.document.nodes[item.targetID] {
+                    HiddenLineView(line: item, source: source, target: target, isSelected: false, zoom: scale)
+                        .opacity(focusedStep.map {
+                            PathwayEngine.linkOpacity(sourceID: item.sourceID, targetID: item.targetID, during: $0, in: viewModel.document)
+                        } ?? 1.0)
+                }
             }
         }
         .offset(x: offset.x, y: offset.y)

@@ -5,13 +5,23 @@ import CoreGraphics
 
 public struct LayoutConstants {
     public static let containerPadding: CGFloat = 12.0 // Shrunk margin for tighter visual layout
-    public static let containerHeaderHeight: CGFloat = 28.0 // Reduced header height
-    public static let collapsedContainerHeight: CGFloat = 36.0 // Compact collapsed height
+    public static let containerHeaderHeight: CGFloat = 22.0 // Smallest title band; see ContainmentEngine.conceptHeaderHeight
+    public static let collapsedContainerHeight: CGFloat = 30.0 // Compact collapsed height
     public static let minNodeWidth: CGFloat = 36.0
     public static let minNodeHeight: CGFloat = 22.0
     /// Half the side of a resize handle's press/hover square, in screen points at every zoom
     /// (the drawn square is 8 pt). One value for the view's hit area, the cursor and `CanvasViewModel.resizeHandle(at:)`.
     public static let resizeHandleHitRadius: CGFloat = 9.0
+}
+
+// MARK: - Rough Position
+
+/// "Put it near that one." A wish for automatic layout, never a coordinate; dragging a unit by hand is unaffected.
+public struct PlaceHint: Codable, Sendable, Equatable {
+    public enum Side: String, Codable, Sendable, CaseIterable { case near, above, below, left, right }
+    public var anchorID: UUID
+    public var side: Side
+    public init(anchorID: UUID, side: Side) { self.anchorID = anchorID; self.side = side }
 }
 
 // MARK: - Node Model
@@ -36,7 +46,17 @@ public struct NodeModel: Identifiable, Codable, Sendable, Equatable {
     public var chosenFontSize: CGFloat?
     /// A web link or file attached to the node (VUE's "resource"): `https://…`, `file:///…` or an absolute path.
     public var resource: String?
-    
+    /// What the unit is ("decision", "done", …). `LookTable` turns this into a shape and colour.
+    public var tags: [String] = []
+    /// Optional short name used by the text language (`Payment service #pay`), needed when two units share a label.
+    public var shortName: String?
+    /// True once a tagged unit was recoloured or reshaped by hand: `LookTable` then leaves it alone.
+    public var hasOwnLook: Bool = false
+    /// Which unit automatic layout should keep this one beside.
+    public var placeHint: PlaceHint?
+    /// Marked by the person as worth a look, with their words ("" for none). nil when not marked.
+    public var mark: String?
+
     // Hierarchical Nesting / Containment
     public var parentID: UUID?
     public var childIDs: [UUID]
@@ -72,7 +92,9 @@ public struct NodeModel: Identifiable, Codable, Sendable, Equatable {
 
     public var effectiveRect: CGRect {
         if isContainer && isCollapsed {
-            return CGRect(x: x, y: y, width: width, height: LayoutConstants.collapsedContainerHeight)
+            // A closed box is as wide as its title needs; `width` keeps the size it opens to
+            let title = ContainmentEngine.headerMinimumWidth(for: self)
+            return CGRect(x: x, y: y, width: title > 0 ? min(width, title) : width, height: LayoutConstants.collapsedContainerHeight)
         }
         return rect
     }
@@ -86,6 +108,7 @@ public struct NodeModel: Identifiable, Codable, Sendable, Equatable {
         case id, label, notes, x, y, width, height, shape
         case fillColorHex, strokeColorHex, textColorHex, strokeWidth, fontSize, chosenFontSize, resource
         case parentID, childIDs, isContainer, isCollapsed, isTextNote
+        case tags, shortName, hasOwnLook, placeHint, mark
     }
 
     public init(from decoder: Decoder) throws {
@@ -110,6 +133,11 @@ public struct NodeModel: Identifiable, Codable, Sendable, Equatable {
         isContainer = try container.decodeIfPresent(Bool.self, forKey: .isContainer) ?? false
         isCollapsed = try container.decodeIfPresent(Bool.self, forKey: .isCollapsed) ?? false
         isTextNote = try container.decodeIfPresent(Bool.self, forKey: .isTextNote) ?? false
+        tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
+        shortName = try container.decodeIfPresent(String.self, forKey: .shortName)
+        hasOwnLook = try container.decodeIfPresent(Bool.self, forKey: .hasOwnLook) ?? false
+        placeHint = try container.decodeIfPresent(PlaceHint.self, forKey: .placeHint)
+        mark = try container.decodeIfPresent(String.self, forKey: .mark)
     }
 
     public init(
@@ -162,6 +190,27 @@ public enum LinkArrowState: Int, Codable, Sendable {
     case both = 3
 }
 
+/// Which edge a loop goes out through.
+public enum LoopSide: Int, Codable, Sendable, CaseIterable { case right, bottom, left, top }
+
+/// How the loop of a link lies: one from a unit to a box it is in, or to itself.
+public struct LinkLoop: Codable, Sendable, Equatable {
+    public var side: LoopSide
+    /// How far the turn lies outside the edge, and how far from the middle of the unit along that edge.
+    public var reach: CGFloat = 24
+    public var along: CGFloat = 0
+}
+
+/// A curve with two bends, relative to the line between the middles of its two units, so that it follows them.
+/// `curvatureOffset` is the middle of the two bends, so dragging the handle moves the whole curve and keeps its form.
+public struct LinkWay: Codable, Sendable, Equatable {
+    /// The first bend is `curvatureOffset + skew` to the side, the second `curvatureOffset - skew`
+    public var skew: CGFloat
+    /// Where the bends are between the two units, 0...1
+    public var from: CGFloat
+    public var to: CGFloat
+}
+
 public struct LinkModel: Identifiable, Codable, Sendable, Equatable {
     public var id: UUID
     public var label: String
@@ -176,6 +225,12 @@ public struct LinkModel: Identifiable, Codable, Sendable, Equatable {
     public var strokeWidth: CGFloat
     /// True once a curve has been shaped by hand, which takes it out of automatic lane routing.
     public var isCurvatureManual: Bool
+    /// Where the person laid the loop; nil = LiteVUE finds a free place. Unused while the link is not drawn as a loop.
+    public var loop: LinkLoop?
+    /// The way LiteVUE found around units and titles; nil = straight or one plain bend of `curvatureOffset`.
+    public var way: LinkWay?
+    /// Marked by the person as worth a look, as in `NodeModel.mark`.
+    public var mark: String?
 
     /// Whether bundle rebalancing may assign this link's curvature.
     public var usesAutomaticCurvature: Bool {
@@ -184,7 +239,7 @@ public struct LinkModel: Identifiable, Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case id, label, sourceNodeID, targetNodeID, controlPoint1, controlPoint2, curvatureOffset
-        case arrowState, labelPosition, strokeColorHex, strokeWidth, isCurvatureManual
+        case arrowState, labelPosition, strokeColorHex, strokeWidth, isCurvatureManual, loop, way, mark
     }
 
     public init(from decoder: Decoder) throws {
@@ -201,6 +256,9 @@ public struct LinkModel: Identifiable, Codable, Sendable, Equatable {
         strokeColorHex = try container.decodeIfPresent(String.self, forKey: .strokeColorHex) ?? "#64748B"
         strokeWidth = try container.decodeIfPresent(CGFloat.self, forKey: .strokeWidth) ?? 2.0
         isCurvatureManual = try container.decodeIfPresent(Bool.self, forKey: .isCurvatureManual) ?? false
+        loop = try container.decodeIfPresent(LinkLoop.self, forKey: .loop)
+        way = try container.decodeIfPresent(LinkWay.self, forKey: .way)
+        mark = try container.decodeIfPresent(String.self, forKey: .mark)
     }
 
     public init(
@@ -369,7 +427,14 @@ public struct DocumentModel: Identifiable, Codable, Sendable, Equatable {
     /// Deserializes document from UTF-8 JSON data
     public static func fromJSONData(_ data: Data) throws -> DocumentModel {
         let decoder = JSONDecoder()
-        return try decoder.decode(DocumentModel.self, from: data)
+        var document = try decoder.decode(DocumentModel.self, from: data)
+        // Meaning is stored, look is derived: tagged units follow today's LookTable
+        for (id, node) in document.nodes where !node.tags.isEmpty {
+            var styled = node
+            LookTable.current.apply(to: &styled)
+            document.nodes[id] = styled
+        }
+        return document
     }
 }
 
